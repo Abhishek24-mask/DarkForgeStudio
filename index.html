@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="
+        default-src 'self';
+        script-src 'self';
+        style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net;
+        font-src 'self' https://cdn.jsdelivr.net data:;
+        img-src 'self' data: blob:;
+        connect-src 'self' https:;
+        worker-src 'self' blob:;
+        object-src 'none';
+        base-uri 'self';
+    ">
+
+    <title>DarkForge Studio</title>
+    <link rel="stylesheet" href="style.css">
+
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" />
+</head>
+
+<body>
+    <div class="app">
+
+        <header class="topbar">
+            <div class="brand">
+                <span class="brand-icon">✦</span>
+                <span>DARKFORGE</span>
+                <small>STUDIO</small>
+            </div>
+
+            <nav class="menu">
+                <button id="newCanvasBtn">File</button>
+                <button id="undoBtn">↶ Undo</button>
+                <button id="redoBtn">↷ Redo</button>
+                <button id="resetViewBtn">View</button>
+                <button id="exportBtn">Export</button>
+            </nav>
+
+            <div class="top-actions">
+                <button class="export-btn" id="exportTopBtn">EXPORT</button>
+            </div>
+        </header>
+
+        <!-- TOP TOOL OPTIONS -->
+        <div class="tool-options-bar" id="toolOptionsBar">
+            <div class="tool-options-empty" id="toolOptionsEmpty">
+                Select a tool to view its settings.
+            </div>
+
+            <!-- MARQUEE SELECTION SETTINGS -->
+            <div id="marqueeSettings" style="display: none;">
+
+                <div class="property-divider"></div>
+
+                <h3><i class="bi bi-bounding-box"></i> MARQUEE SELECT</h3>
+
+                <div class="property-group">
+                    <label>SELECTION TYPE</label>
+
+                    <select id="marqueeType">
+                        <option value="rectangle">Rectangle</option>
+                        <option value="ellipse">Ellipse</option>
+                    </select>
+                </div>
+
+            </div>
+
+
+            <!-- Marquee selection SETTINGS -->
+            <div id="cropSettings" style="display: none;">
+
+                <div class="property-divider"></div>
+
+                <h3><i class="bi bi-bounding-box"></i></h3>
+
+                <!-- Marquee selection Mode -->
+                <div class="property-group">
+                    <label>MODE</label>
+                    <select id="cropMode">
+                        <option value="select">Select Crop</option>
+                        <option value="shape">Shape Crop</option>
+                        <option value="magnetic">Magnetic Crop</option>
+                    </select>
+                </div>
+
+                <!-- Selection TARGET - COMMON FOR ALL MODES -->
+                <div class="property-group">
+                    <label>CROP TARGET</label>
+                    <select id="cropTarget">
+                        <option value="canvas">Canvas Crop</option>
+                        <option value="image">Image Crop</option>
+                    </select>
+                </div>
+
+                <!-- SELECT CROP OPTIONS -->
+                <div id="selectCropOptions">
+
+
+                </div>
+
+                <!-- SHAPE CROP OPTIONS -->
+                <div id="shapeCropOptions" style="display: none;">
+
+                    <div class="property-group">
+                        <label>SHAPE TYPE</label>
+
+                        <select id="cropShapeType">
+                            <option value="circle">Circle</option>
+                            <option value="ellipse">Ellipse</option>
+                            <option value="triangle">Triangle</option>
+                            <option value="star">Star</option>
+                            <option value="custom">Custom Shape</option>
+                        </select>
+                    </div>
+
+                </div>
+
+                <!-- MAGNETIC CROP OPTIONS -->
+                <div id="magneticCropOptions" style="display: none;">
+
+                    <div class="property-group">
+                        <label>EDGE SENSITIVITY</label>
+
+                        <input type="range" id="magneticSensitivity" min="1" max="100" value="50">
+
+                        <span id="magneticSensitivityValue">50</span>
+                    </div>
+
+                </div>
+
+                <div class="property-divider"></div>
+
+                <!-- CROP ACTIONS -->
+                <div class="property-group">
+
+                    <button class="apply-btn" id="applyCropBtn">
+                        APPLY CROP
+                    </button>
+
+                    <button class="upload-panel-btn" id="cancelCropBtn">
+                        CANCEL CROP
+                    </button>
+
+                </div>
+
+            </div>
+
+            <!-- NO IMAGE SELECTED MESSAGE -->
+            <div id="cropImageMessage" style="display: none;">
+                <p class="empty-settings">
+                    <i class="bi bi-image"></i>
+                    Please select an image.
+                </p>
+            </div>
+
+            <!-- BRUSH SETTINGS -->
+            <div id="brushSettings" style="display: none;">
+
+                <div class="property-divider"></div>
+
+                <h3><i class="bi bi-brush"></i></h3>
+
+                <div class="property-group">
+                    <label>BRUSH SIZE</label>
+                    <input type="range" id="brushSize" min="1" max="100" value="10">
+                    <span id="brushSizeValue">10 px</span>
+                </div>
+
+                <div class="property-group">
+                    <label>BRUSH COLOR</label>
+                    <input type="color" id="brushColor" value="#000000">
+                </div>
+
+            </div>
+
+            <!-- ERASER SETTINGS -->
+            <div id="eraserSettings" style="display: none;">
+
+                <div class="property-divider"></div>
+
+                <h3><i class="bi bi-eraser"></i></h3>
+
+                <div class="property-group">
+                    <label>ERASER SIZE</label>
+                    <input type="range" id="eraserSize" min="1" max="200" value="30">
+                    <span id="eraserSizeValue">30 px</span>
+                </div>
+
+            </div>
+
+            <!-- RESTORE BRUSH SETTINGS -->
+            <div id="restoreSettings" style="display: none;">
+
+                <div class="property-divider"></div>
+
+                <h3><i class="bi bi-arrow-counterclockwise"></i></h3>
+
+                <div class="property-group">
+                    <label>BRUSH SIZE</label>
+                    <input type="range" id="restoreBrushSize" min="1" max="200" value="30">
+                    <span id="restoreBrushSizeValue">30 px</span>
+                </div>
+
+                <p class="empty-settings">
+                    Paint over transparent areas to restore the original image.
+                </p>
+
+            </div>
+
+            <!-- SHAPES SETTINGS -->
+            <div id="shapesSettings" style="display: none;">
+
+                <div class="property-divider"></div>
+
+                <h3><i class="bi bi-diamond"></i></h3>
+
+                <div class="property-group">
+                    <label>SHAPE TYPE</label>
+                    <select id="shapeType">
+                        <option value="rectangle">Rectangle</option>
+                        <option value="ellipse">Circle / Ellipse</option>
+                        <option value="line">Straight Line</option>
+                        <option value="arrow">Arrow</option>
+                    </select>
+                </div>
+
+                <div class="property-group">
+                    <label>SHAPE COLOR</label>
+                    <input type="color" id="shapeColor" value="#ffffff">
+                </div>
+
+                <div class="property-group">
+                    <label>STROKE SIZE</label>
+                    <input type="range" id="shapeSize" min="1" max="100" value="5">
+                    <span id="shapeSizeValue">5 px</span>
+                </div>
+
+            </div>
+
+            <!-- TEXT SETTINGS -->
+            <div id="textSettings" style="display: none;">
+
+                <div class="property-divider"></div>
+
+                <h3><i class="bi bi-fonts"></i></h3>
+
+                <div class="property-group">
+                    <textarea id="textContent" rows="1" placeholder="Type Text here..."></textarea>
+                </div>
+
+                <div class="property-group">
+                    <label>FONT:</label>
+                    <select id="textFont">
+                        <option value="Arial">Arial</option>
+                        <option value="Georgia">Georgia</option>
+                        <option value="Times New Roman">Times New Roman</option>
+                        <option value="Verdana">Verdana</option>
+                        <option value="Courier New">Courier New</option>
+                        <option value="Impact">Impact</option>
+                        <option value="Trebuchet MS">Trebuchet MS</option>
+                    </select>
+                </div>
+
+
+                <div class="property-group">
+                    <label>SIZE</label>
+
+                    <input type="number" id="textSize" min="10" max="1000" value="40" step="1">
+                </div>
+
+
+                <div class="property-group">
+                    <label>COLOR</label>
+                    <input type="color" id="textColor" value="#ffffff">
+                </div>
+
+                <div class="property-group">
+                    <label>STYLE</label>
+                    <div class="text-style-controls">
+                        <button type="button" id="textBoldBtn" class="text-style-btn" title="Bold">B</button>
+                        <button type="button" id="textItalicBtn" class="text-style-btn" title="Italic">I</button>
+                    </div>
+                </div>
+
+                <div class="property-group">
+                    <label>TEXT ALIGNMENT</label>
+                    <div class="text-align-controls">
+                        <button type="button" id="textAlignLeft" class="text-style-btn active"
+                            title="Align Left">☰</button>
+                        <button type="button" id="textAlignCenter" class="text-style-btn"
+                            title="Align Center">≡</button>
+                        <button type="button" id="textAlignRight" class="text-style-btn" title="Align Right">☷</button>
+                    </div>
+                </div>
+
+                <button id="addTextBtn" class="upload-panel-btn">
+                    + ADD TEXT TO CANVAS
+                </button>
+
+            </div>
+        </div>
+
+        <div class="workspace">
+
+            <div class="workspace">
+
+                <!-- LEFT TOOLBAR -->
+                <aside class="toolbar">
+
+                    <div class="tool-section">
+                        <span class="section-label">TOOLS</span>
+
+                        <button class="tool active" id="moveTool" title="Move"><i class="bi bi-cursor"></i></button>
+                        <!-- MARQUEE SELECTION -->
+                        <button class="tool" id="marqueeTool" title="Marquee Select">
+                            <i class="bi bi-bounding-box"></i>
+                        </button>
+
+                        <!-- CROP TOOL -->
+                        <button class="tool" id="cropTool" title="Crop">
+                            <i class="bi bi-crop"></i>
+                        </button>
+
+                        <button class="tool" id="brushTool" title="Brush"><i class="bi bi-brush"></i></button>
+                        <button class="tool" id="eraserTool" title="Eraser"><i class="bi bi-eraser"></i></button>
+                        <button class="tool" id="restoreBrushTool" title="Restore Brush"><i
+                                class="bi bi-arrow-counterclockwise"></i></button>
+                        <button class="tool" id="shapesTool" title="Shapes"><i class="bi bi-diamond"></i></button>
+                        <button class="tool" id="textTool" title="Text"><i class="bi bi-fonts"></i></button>
+                        <button class="tool" id="pickerTool" title="Color Picker">◉</button>
+                        <button class="tool" id="handTool" title="Hand">✥</button>
+                    </div>
+
+                    <div class="toolbar-bottom">
+                        <div class="color-preview"></div>
+                        <div class="color-preview secondary"></div>
+                    </div>
+
+                </aside>
+
+                <!-- EDITOR -->
+                <section class="editor">
+
+                    <div class="document-tab">
+                        <span>✦</span>
+                        <span id="documentName">Untitled Project</span>
+                    </div>
+
+                    <div class="canvas-area" id="canvasArea">
+
+                        <div class="empty-workspace" id="emptyWorkspace">
+                            <div class="placeholder-icon">✧</div>
+                            <h2>YOUR CREATIVE CANVAS</h2>
+                            <p>Bring your imagination to life.</p>
+
+                            <button class="create-btn" id="createCanvasBtn">
+                                CREATE NEW CANVAS
+                            </button>
+
+                            <button class="upload-btn" id="uploadImageBtn">
+                                OPEN AN IMAGE
+                            </button>
+                        </div>
+
+                        <div class="canvas-stage" id="canvasStage" hidden>
+                            <canvas id="editorCanvas"></canvas>
+
+                            <div class="alignment-guide vertical" id="verticalGuide" hidden></div>
+                            <div class="alignment-guide horizontal" id="horizontalGuide" hidden></div>
+                            <div class="alignment-guide horizontal" id="topGuide" hidden></div>
+                            <div class="alignment-guide horizontal" id="bottomGuide" hidden></div>
+                            <div class="alignment-guide vertical" id="leftGuide" hidden></div>
+                            <div class="alignment-guide vertical" id="rightGuide" hidden></div>
+                            <div class="alignment-guide vertical" id="imageCenterVerticalGuide" hidden></div>
+                            <div class="alignment-guide horizontal" id="imageCenterHorizontalGuide" hidden></div>
+
+                        </div>
+
+                    </div>
+
+                    <footer class="statusbar">
+                        <span id="canvasInfo">NO CANVAS</span>
+
+                        <div class="zoom-controls">
+                            <button id="zoomOutBtn">−</button>
+                            <span id="zoomValue">100%</span>
+                            <button id="zoomInBtn">+</button>
+                            <button id="fitCanvasBtn">FIT</button>
+                        </div>
+                    </footer>
+
+                </section>
+
+                <!-- RIGHT PROPERTIES PANEL -->
+                <aside class="properties">
+
+                    <div class="panel-tabs">
+                        <button id="propertiesTab" class="selected">PROPERTIES</button>
+                        <button id="layersTab">LAYERS</button>
+                    </div>
+
+
+                    <!-- LAYERS PANEL -->
+                    <div class="layers-content" id="layersContent" style="display: none;">
+
+                        <div class="layers-header">
+                            <h3>LAYERS</h3>
+                            <span id="layerCount">0 Layers</span>
+                        </div>
+
+                        <!-- LAYER OPTIONS MENU BUTTON -->
+                        <div class="layers-toolbar">
+                            <button type="button" id="layerOptionsBtn" class="layer-options-btn" title="Layer options">
+                                ☰
+                            </button>
+                        </div>
+
+                        <!-- LAYER OPTIONS POPUP -->
+                        <div class="layer-options-popup" id="layerOptionsPopup" hidden>
+
+                            <div class="layer-options-header">
+                                <h3>SELECTED LAYER</h3>
+
+                                <button type="button" id="closeLayerOptions">
+                                    ×
+                                </button>
+                            </div>
+
+                            <div id="layerOptionsContent">
+                                <p>Select a layer to view its options.</p>
+                            </div>
+
+                        </div>
+
+                        <div class="layers-list" id="layersList">
+                            <!-- Layers will be generated here using JavaScript -->
+                        </div>
+
+                        <!-- ADD NEW EMPTY LAYER -->
+                        <button type="button" id="addEmptyLayerBtn" class="add-empty-layer-btn" title="Add Empty Layer">
+                            <i class="bi bi-plus-lg"></i>
+                            ADD EMPTY LAYER
+                        </button>
+
+                    </div>
+
+
+                    <div class="panel-content">
+
+                        <!-- CANVAS SETTINGS -->
+                        <h3>CANVAS SETTINGS</h3>
+
+                        <div class="property-group2">
+                            <label>PRESET SIZE</label>
+
+                            <select id="canvasPreset">
+                                <option value="custom">Custom</option>
+                                <option value="1920x1080">YouTube / HD (1920 × 1080)</option>
+                                <option value="1080x1080">Instagram Post (1080 × 1080)</option>
+                                <option value="1080x1920">Instagram Story (1080 × 1920)</option>
+                                <option value="1280x720">HD Video (1280 × 720)</option>
+                                <option value="2480x3508">A4 Portrait (2480 × 3508)</option>
+                                <option value="3508x2480">A4 Landscape (3508 × 2480)</option>
+                            </select>
+                        </div>
+
+                        <div class="dimension-row">
+
+                            <div class="property-group2">
+                                <label>WIDTH (PX)</label>
+                                <input type="number" id="canvasWidth" value="1920" min="1" max="8000">
+                            </div>
+
+                            <div class="property-group2">
+                                <label>HEIGHT (PX)</label>
+                                <input type="number" id="canvasHeight" value="1080" min="1" max="8000">
+                            </div>
+
+                        </div>
+
+                        <div class="property-group2">
+                            <label>BACKGROUND</label>
+
+                            <select id="backgroundType">
+                                <option value="transparent">Transparent</option>
+                                <option value="white">White</option>
+                                <option value="black">Black</option>
+                                <option value="custom">Custom Color</option>
+                            </select>
+                        </div>
+
+                        <div class="property-group2" id="customColorGroup" hidden>
+                            <label>BACKGROUND COLOR</label>
+                            <input type="color" id="backgroundColor" value="#ffffff">
+                        </div>
+
+                        <button class="apply-btn" id="applyCanvasBtn">
+                            APPLY CANVAS SETTINGS
+                        </button>
+
+                        <button class="create-btn panel-create" id="panelCreateBtn">
+                            NEW CANVAS
+                        </button>
+
+
+
+
+                        <!-- IMAGE SETTINGS -->
+                        <div class="property-divider"></div>
+
+
+
+                        <h3>IMAGE</h3>
+
+                        <button class="upload-panel-btn2" id="panelUploadBtn">
+                            + IMPORT IMAGE
+                        </button>
+                        <!-- IMAGE SETTINGS -->
+                        <div id="imageSettings" style="display: none;">
+                            <button class="upload-panel-btn2" id="removeBackgroundBtn" style="margin-top: 10px;">
+                                ✂️ REMOVE BACKGROUND
+                            </button>
+
+                            <p class="empty-settings" id="imageInfo">
+                                No image imported yet.
+                            </p>
+                        </div>
+
+                    </div>
+                </aside>
+
+            </div>
+        </div>
+
+        <input type="file" id="imageInput" accept="image/*" hidden>
+
+        <script src="background-removal.bundle.js"></script>
+        <script src="renderer.js"></script>
+
+</body>
+
+</html>
