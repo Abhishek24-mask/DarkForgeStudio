@@ -6,11 +6,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta http-equiv="Content-Security-Policy" content="
         default-src 'self';
-        script-src 'self';
+        script-src 'self' blob: 'wasm-unsafe-eval' 'unsafe-eval';
         style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net;
         font-src 'self' https://cdn.jsdelivr.net data:;
         img-src 'self' data: blob:;
-        connect-src 'self' https:;
+        connect-src 'self' https: blob:;
         worker-src 'self' blob:;
         object-src 'none';
         base-uri 'self';
@@ -75,6 +75,35 @@
                     </div>
                 </div>
 
+            </div>
+
+            <!-- LASSO SELECTION SETTINGS -->
+            <div id="lassoSettings" style="display: none;">
+                <h3><i class="bi bi-vector-pen"></i> LASSO SELECT</h3>
+
+                <div class="property-group">
+                    <label>MODE</label>
+                    <div class="lasso-mode-tabs">
+                        <button type="button" class="lasso-mode-tab active" data-lasso-mode="freehand"
+                            title="Freehand Lasso" aria-label="Freehand Lasso" aria-pressed="true">
+                            <i class="bi bi-pencil" aria-hidden="true"></i>
+                        </button>
+                        <button type="button" class="lasso-mode-tab" data-lasso-mode="polygon"
+                            title="Polygon Lasso" aria-label="Polygon Lasso" aria-pressed="false">
+                            <i class="bi bi-pentagon" aria-hidden="true"></i>
+                        </button>
+                        <button type="button" class="lasso-mode-tab" data-lasso-mode="bezier"
+                            title="Bezier Lasso" aria-label="Bezier Lasso" aria-pressed="false">
+                            <i class="bi bi-bezier2" aria-hidden="true"></i>
+                        </button>
+                        <button type="button" class="lasso-mode-tab" data-lasso-mode="magnetic"
+                            title="Magnetic Lasso" aria-label="Magnetic Lasso" aria-pressed="false">
+                            <i class="bi bi-magnet" aria-hidden="true"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <span id="lassoModeHint" class="lasso-mode-hint">Drag to outline the selection.</span>
             </div>
 
 
@@ -215,14 +244,11 @@
 
             <!-- TEXT SETTINGS -->
             <div id="textSettings" style="display: none;">
-
-                <div class="property-divider"></div>
-
                 <h3><i class="bi bi-fonts"></i></h3>
 
-                <div class="property-group">
-                    <textarea id="textContent" rows="1" placeholder="Type Text here..."></textarea>
-                </div>
+                <div id="textEditSettings">
+
+                <div class="property-divider"></div>
 
                 <div class="property-group">
                     <label>FONT:</label>
@@ -258,20 +284,63 @@
                     </div>
                 </div>
 
-                <div class="property-group">
-                    <label>TEXT ALIGNMENT</label>
-                    <div class="text-align-controls">
-                        <button type="button" id="textAlignLeft" class="text-style-btn active"
-                            title="Align Left">☰</button>
-                        <button type="button" id="textAlignCenter" class="text-style-btn"
-                            title="Align Center">≡</button>
-                        <button type="button" id="textAlignRight" class="text-style-btn" title="Align Right">☷</button>
-                    </div>
                 </div>
 
                 <button id="addTextBtn" class="upload-panel-btn">
-                    + ADD TEXT TO CANVAS
+                    + ADD TEXT
                 </button>
+
+            </div>
+
+            <!-- IMAGE REMOVE BACKGROUND -->
+            <div id="imageSettings" style="display: none;">
+
+                <button class="upload-panel-btn2" id="removeBackgroundBtn">
+                    <i class="bi bi-scissors"></i>
+                    REMOVE BACKGROUND
+                </button>
+
+            </div>
+
+
+            <!-- SHARED TRANSFORM SETTINGS -->
+            <div id="transformSettings" style="display: none;">
+
+                <h3>TRANSFORM</h3>
+
+                <div class="transform-controls">
+
+                    <div class="transform-button-row">
+
+                        <button type="button" id="rotateLeftBtn" class="transform-btn"
+                            title="Rotate 90° Counterclockwise">
+                            <i class="bi bi-arrow-counterclockwise"></i>
+                        </button>
+
+                        <button type="button" id="rotateRightBtn" class="transform-btn" title="Rotate 90° Clockwise">
+                            <i class="bi bi-arrow-clockwise"></i>
+                        </button>
+
+                    </div>
+
+                    <div class="transform-button-row">
+
+                        <button type="button" id="flipHorizontalBtn" class="transform-btn" title="Flip Horizontally">
+                            <i class="bi bi-arrows"></i>
+                        </button>
+
+                        <button type="button" id="flipVerticalBtn" class="transform-btn" title="Flip Vertically">
+                            <i class="bi bi-arrows-vertical"></i>
+                        </button>
+
+                    </div>
+
+                    <button type="button" id="resetTransformBtn" class="transform-reset-btn">
+                        <i class="bi bi-arrow-counterclockwise"></i>
+                        RESET TRANSFORM
+                    </button>
+
+                </div>
 
             </div>
         </div>
@@ -292,6 +361,10 @@
 
                         <button class="tool" id="marqueeTool" title="Marquee Select (M)">
                             <i class="bi bi-bounding-box"></i>
+                        </button>
+
+                        <button class="tool" id="lassoTool" title="Lasso Select (L)">
+                            <i class="bi bi-vector-pen"></i>
                         </button>
 
                         <button class="tool" id="cropTool" title="Crop (C)">
@@ -508,17 +581,6 @@
                         <button class="upload-panel-btn2" id="panelUploadBtn">
                             + IMPORT IMAGE
                         </button>
-                        <!-- IMAGE SETTINGS -->
-                        <div id="imageSettings" style="display: none;">
-                            <button class="upload-panel-btn2" id="removeBackgroundBtn" style="margin-top: 10px;">
-                                ✂️ REMOVE BACKGROUND
-                            </button>
-
-                            <p class="empty-settings" id="imageInfo">
-                                No image imported yet.
-                            </p>
-                        </div>
-
                     </div>
                 </aside>
 

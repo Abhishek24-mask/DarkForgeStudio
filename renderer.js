@@ -41,7 +41,6 @@ const removeBackgroundBtn = document.getElementById("removeBackgroundBtn");
 
 const zoomValue = document.getElementById("zoomValue");
 const canvasInfo = document.getElementById("canvasInfo");
-const imageInfo = document.getElementById("imageInfo");
 
 const brushSizeInput = document.getElementById("brushSize");
 const brushColorInput = document.getElementById("brushColor");
@@ -59,6 +58,7 @@ const brushSettings = document.getElementById("brushSettings");
 const eraserSettings = document.getElementById("eraserSettings");
 const shapesSettings = document.getElementById("shapesSettings");
 const textSettings = document.getElementById("textSettings");
+const textEditSettings = document.getElementById("textEditSettings");
 
 // CROP SETTINGS
 const cropSettings = document.getElementById("cropSettings");
@@ -76,6 +76,26 @@ marqueeTypeTabs.forEach((tab) => {
     });
 
     tab.classList.add("active");
+  });
+});
+
+const lassoSettings = document.getElementById("lassoSettings");
+const lassoModeTabs = document.querySelectorAll(".lasso-mode-tab");
+const lassoModeHint = document.getElementById("lassoModeHint");
+
+lassoModeTabs.forEach((tab) => {
+  tab.addEventListener("click", () => {
+    lassoMode = tab.dataset.lassoMode;
+    lassoModeTabs.forEach((item) => {
+      item.classList.toggle("active", item === tab);
+      item.setAttribute("aria-pressed", String(item === tab));
+    });
+    updateLassoModeHint();
+
+    if (currentTool === "lasso") {
+      clearLassoSelection();
+      updateCanvasCursor();
+    }
   });
 });
 
@@ -111,10 +131,6 @@ const addTextBtn = document.getElementById("addTextBtn");
 
 const textBoldBtn = document.getElementById("textBoldBtn");
 const textItalicBtn = document.getElementById("textItalicBtn");
-
-const textAlignLeftBtn = document.getElementById("textAlignLeft");
-const textAlignCenterBtn = document.getElementById("textAlignCenter");
-const textAlignRightBtn = document.getElementById("textAlignRight");
 
 // ========================================
 // OFFSCREEN DRAWING LAYER
@@ -188,6 +204,19 @@ let marqueeSelection = null;
 let marqueeStartPoint = null;
 let marqueeSelectionComplete = false;
 
+let lassoMode = "freehand";
+let lassoSelection = null;
+let lassoDrawing = false;
+let lassoPreviewPoint = null;
+let lassoAnchorDragging = false;
+let lassoActiveAnchorIndex = -1;
+let lassoEdgeImageData = null;
+let lassoEdgeScaleX = 1;
+let lassoEdgeScaleY = 1;
+let lassoLastMagneticPoint = null;
+let lassoLastMagneticCursor = null;
+let lassoMagneticDirection = null;
+
 let brushSize = Number(brushSizeInput?.value || 10);
 let brushColor = brushColorInput?.value || "#000000";
 let eraserSize = Number(eraserSizeInput?.value || 30);
@@ -196,7 +225,7 @@ let shapeType = shapeTypeInput?.value || "rectangle";
 let shapeColor = shapeColorInput?.value || "#ffffff";
 let shapeSize = Number(shapeSizeInput?.value || 5);
 
-let textContent = textContentInput?.value || "";
+let textContent = "Lorem ipsum";
 let textSize = Number(textSizeInput?.value || 40);
 let textColor = textColorInput?.value || "#ffffff";
 let textFont = textFontInput?.value || "Arial";
@@ -358,14 +387,7 @@ function selectImageLayer(layer) {
 
   selectedImage = true;
 
-  // SHOW IMAGE SETTINGS ONLY FOR IMPORTED IMAGES
-  const imageSettings = document.getElementById("imageSettings");
-
-  if (imageSettings) {
-    imageSettings.style.display = layer.isEmptyLayer ? "none" : "block";
-  }
-
-  imageInfo.textContent = `${layer.image.naturalWidth || layer.image.width} × ${layer.image.naturalHeight || layer.image.height} PX`;
+  updateTransformSettingsVisibility();
 
   // Refresh Crop or Marquee settings after selecting an image layer.
   if (currentTool === "crop" || currentTool === "marquee") {
@@ -374,6 +396,7 @@ function selectImageLayer(layer) {
 
   renderCanvas();
   updateLayersPanel();
+  updateToolSettingsVisibility(currentTool);
 }
 
 function syncSelectedImageLayer() {
@@ -994,6 +1017,11 @@ function copyTextProperties(action) {
     bold: action.bold || false,
     italic: action.italic || false,
     align: action.align || "left",
+    flipX: action.flipX || false,
+    flipY: action.flipY || false,
+
+    // TEXT ROTATION
+    rotation: action.rotation || 0,
   };
 }
 
@@ -1125,7 +1153,7 @@ function syncTextSettingsFromSelection(action) {
 // ========================================
 
 function resetTextSettingsToDefaults() {
-  textContent = textContentInput?.value || "";
+  textContent = "Lorem ipsum";
   textSize = Number(textSizeInput?.value || 40);
   textColor = textColorInput?.value || "#ffffff";
   textFont = textFontInput?.value || "Arial";
@@ -1135,6 +1163,46 @@ function resetTextSettingsToDefaults() {
   textAlign = "left";
 
   updateTextStyleButtons();
+}
+
+// ========================================
+// TRANSFORM SETTINGS VISIBILITY
+// ========================================
+
+function updateTransformSettingsVisibility() {
+  const transformSettings = document.getElementById("transformSettings");
+
+  if (!transformSettings) return;
+
+  const imageLayer = imageLayers.find(
+    (layer) => layer.id === selectedImageLayerId,
+  );
+
+  const hasSelectedImage = Boolean(
+    selectedImage &&
+    imageLayer &&
+    !imageLayer.isEmptyLayer &&
+    imageLayer.visible &&
+    !imageLayer.locked,
+  );
+
+  // SHOW REMOVE BACKGROUND ONLY FOR SELECTED IMAGE
+  const imageSettings = document.getElementById("imageSettings");
+
+  if (imageSettings) {
+    imageSettings.style.display = hasSelectedImage ? "block" : "none";
+  }
+
+  const textLayer = textLayers.find(
+    (layer) => layer.action === selectedTextAction,
+  );
+
+  const hasSelectedText = Boolean(
+    selectedTextAction && textLayer && textLayer.visible && !textLayer.locked,
+  );
+
+  transformSettings.style.display =
+    hasSelectedImage || hasSelectedText ? "block" : "none";
 }
 
 // ========================================
@@ -1219,7 +1287,7 @@ function updateToolSettingsVisibility(tool) {
     cropSettings.style.display = showCrop ? "flex" : "none";
   }
 
-  // Image selection is still required for Marquee.
+  // Image selection is required for image selection tools.
   const selectedLayer = imageLayers.find(
     (layer) => layer.id === selectedImageLayerId,
   );
@@ -1238,24 +1306,43 @@ function updateToolSettingsVisibility(tool) {
   // ========================================
 
   const showMarquee = tool === "marquee";
-
   const showMarqueeSettings = showMarquee && hasSelectedImportedImage;
-
   const showMarqueeMessage = showMarquee && !hasSelectedImportedImage;
 
   if (marqueeSettings) {
     marqueeSettings.style.display = showMarqueeSettings ? "flex" : "none";
   }
+
+  const showLasso = tool === "lasso";
+  const showLassoSettings = showLasso && hasSelectedImportedImage;
+  const showLassoMessage = showLasso && !hasSelectedImportedImage;
+
+  if (lassoSettings) {
+    lassoSettings.style.display = showLassoSettings ? "flex" : "none";
+  }
+
   if (cropImageMessage) {
-    cropImageMessage.style.display = showMarqueeMessage ? "flex" : "none";
+    cropImageMessage.style.display =
+      showMarqueeMessage || showLassoMessage ? "flex" : "none";
   }
 
   // TEXT SETTINGS
+  const hasSelectedText = selectedTextAction !== null;
   const showText =
-    tool === "text" || (tool === "move" && selectedTextAction !== null);
+    tool === "text" || (tool === "move" && hasSelectedText);
 
   if (textSettings) {
     textSettings.style.display = showText ? "flex" : "none";
+  }
+
+  if (textEditSettings) {
+    textEditSettings.style.display = hasSelectedText ? "flex" : "none";
+  }
+
+  // Show only Add Text when the Text tool has no selected text layer.
+  if (addTextBtn) {
+    const canAddText = tool === "text" && !hasSelectedText;
+    addTextBtn.style.display = canAddText ? "block" : "none";
   }
 
   // EMPTY MESSAGE
@@ -1266,6 +1353,7 @@ function updateToolSettingsVisibility(tool) {
     showShapes ||
     showCrop ||
     showMarquee ||
+    showLasso ||
     showText;
 
   const toolOptionsEmpty = document.getElementById("toolOptionsEmpty");
@@ -1273,6 +1361,8 @@ function updateToolSettingsVisibility(tool) {
   if (toolOptionsEmpty) {
     toolOptionsEmpty.style.display = hasVisibleSettings ? "none" : "block";
   }
+
+  updateTransformSettingsVisibility();
 }
 
 // ========================================
@@ -1358,7 +1448,6 @@ function createCanvas(width, height) {
   document.getElementById("documentName").textContent = "Untitled Project";
 
   canvasInfo.textContent = `${width} × ${height} PX`;
-  imageInfo.textContent = "No image imported yet.";
 
   updateToolSettingsVisibility(currentTool);
 
@@ -1386,11 +1475,22 @@ function drawTextSelection() {
   }
 
   const bounds = getTextBounds(selectedTextAction);
+  const transform = getTextTransform(selectedTextAction);
 
   const handleSize = 8 / zoom;
 
   ctx.save();
 
+  // Rotate selection around text center.
+  ctx.translate(transform.centerX, transform.centerY);
+
+  ctx.rotate(transform.rotation);
+
+  ctx.scale(transform.flipX, transform.flipY);
+
+  ctx.translate(-transform.centerX, -transform.centerY);
+
+  // Selection border.
   ctx.strokeStyle = "#c69b55";
   ctx.lineWidth = 1 / zoom;
   ctx.setLineDash([5 / zoom, 4 / zoom]);
@@ -1399,6 +1499,7 @@ function drawTextSelection() {
 
   ctx.setLineDash([]);
 
+  // Four corner handles.
   const positions = [
     [bounds.x, bounds.y],
     [bounds.x + bounds.width, bounds.y],
@@ -1480,6 +1581,666 @@ function drawMarqueeSelection() {
   ctx.restore();
 }
 
+const lassoModeHints = {
+  freehand: "Drag to outline the selection.",
+  polygon: "Click to add points, then press Enter or double-click to close.",
+  bezier: "Click points for smooth curves or drag points to set handles; press Enter to close.",
+  magnetic: "Click or drag along an edge; press Enter or click the start to close.",
+};
+
+function updateLassoModeHint() {
+  if (lassoModeHint) {
+    lassoModeHint.textContent = lassoModeHints[lassoMode] || "";
+  }
+}
+
+function updateCanvasCursor(tool = currentTool) {
+  if (tool === "lasso") {
+    canvas.style.cursor = "crosshair";
+    return;
+  }
+
+  canvas.style.cursor =
+    tool === "text"
+      ? "text"
+      : tool === "marquee"
+        ? "crosshair"
+        : tool === "brush" || tool === "eraser" || tool === "restore"
+          ? "none"
+          : "default";
+}
+
+function getLassoVertices(selection = lassoSelection) {
+  if (!selection) return [];
+  return selection.mode === "bezier" ? selection.anchors : selection.points;
+}
+
+function updateAutoBezierHandles(closed = false) {
+  if (lassoSelection?.mode !== "bezier") return;
+
+  const anchors = lassoSelection.anchors;
+  if (anchors.length < 2) return;
+
+  anchors.forEach((anchor, index) => {
+    if (anchor.manualHandles) return;
+
+    const previous =
+      anchors[index - 1] || (closed ? anchors[anchors.length - 1] : anchor);
+    const next = anchors[index + 1] || (closed ? anchors[0] : anchor);
+    const handleX = (next.x - previous.x) / 6;
+    const handleY = (next.y - previous.y) / 6;
+
+    anchor.in = { x: anchor.x - handleX, y: anchor.y - handleY };
+    anchor.out = { x: anchor.x + handleX, y: anchor.y + handleY };
+  });
+}
+
+function getLassoPathPoints(
+  selection = lassoSelection,
+  segments = 12,
+  closePath = selection?.complete,
+) {
+  const vertices = getLassoVertices(selection);
+  if (!vertices.length) return [];
+  if (selection.mode !== "bezier" || vertices.length < 2) return vertices;
+
+  const points = [];
+  const segmentCount = closePath ? vertices.length : vertices.length - 1;
+
+  for (let index = 0; index < segmentCount; index++) {
+    const start = vertices[index];
+    const end = vertices[(index + 1) % vertices.length];
+    const control1 = start.out || start;
+    const control2 = end.in || end;
+
+    for (let step = 0; step < segments; step++) {
+      const t = step / segments;
+      const inverse = 1 - t;
+      points.push({
+        x:
+          inverse ** 3 * start.x +
+          3 * inverse ** 2 * t * control1.x +
+          3 * inverse * t ** 2 * control2.x +
+          t ** 3 * end.x,
+        y:
+          inverse ** 3 * start.y +
+          3 * inverse ** 2 * t * control1.y +
+          3 * inverse * t ** 2 * control2.y +
+          t ** 3 * end.y,
+      });
+    }
+  }
+
+  if (!closePath) {
+    points.push(vertices[vertices.length - 1]);
+  }
+
+  return points;
+}
+
+function getLassoBounds(selection = lassoSelection, closePath = selection?.complete) {
+  const vertices = getLassoPathPoints(selection, 12, closePath);
+  if (!vertices.length) return null;
+
+  let left = Infinity;
+  let top = Infinity;
+  let right = -Infinity;
+  let bottom = -Infinity;
+
+  vertices.forEach((point) => {
+    left = Math.min(left, point.x);
+    top = Math.min(top, point.y);
+    right = Math.max(right, point.x);
+    bottom = Math.max(bottom, point.y);
+  });
+
+  return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
+function getLassoArea(points) {
+  let area = 0;
+  for (let index = 0; index < points.length; index++) {
+    const current = points[index];
+    const next = points[(index + 1) % points.length];
+    area += current.x * next.y - next.x * current.y;
+  }
+  return Math.abs(area) / 2;
+}
+
+function clampLassoPoint(position) {
+  return {
+    x: Math.max(0, Math.min(canvas.width, position.x)),
+    y: Math.max(0, Math.min(canvas.height, position.y)),
+  };
+}
+
+function traceLassoPath(
+  targetCtx,
+  selection,
+  closePath = false,
+  previewPoint = null,
+  mapPoint = (point) => point,
+) {
+  const vertices = getLassoVertices(selection);
+  if (!vertices.length) return;
+
+  const firstPoint = mapPoint(vertices[0]);
+  targetCtx.moveTo(firstPoint.x, firstPoint.y);
+
+  if (selection.mode === "bezier") {
+    for (let index = 1; index < vertices.length; index++) {
+      const previous = vertices[index - 1];
+      const current = vertices[index];
+      const controlOut = mapPoint(previous.out || previous);
+      const controlIn = mapPoint(current.in || current);
+      const point = mapPoint(current);
+
+      targetCtx.bezierCurveTo(
+        controlOut.x,
+        controlOut.y,
+        controlIn.x,
+        controlIn.y,
+        point.x,
+        point.y,
+      );
+    }
+
+    if (closePath && vertices.length > 1) {
+      const last = vertices[vertices.length - 1];
+      const controlOut = mapPoint(last.out || last);
+      const controlIn = mapPoint(vertices[0].in || vertices[0]);
+
+      targetCtx.bezierCurveTo(
+        controlOut.x,
+        controlOut.y,
+        controlIn.x,
+        controlIn.y,
+        firstPoint.x,
+        firstPoint.y,
+      );
+      targetCtx.closePath();
+    } else if (previewPoint) {
+      const last = vertices[vertices.length - 1];
+      const controlOut = mapPoint(last.out || last);
+      const preview = mapPoint(previewPoint);
+      const tangent = last.out || last;
+      const controlIn = mapPoint({
+        x: previewPoint.x - (previewPoint.x - tangent.x) / 3,
+        y: previewPoint.y - (previewPoint.y - tangent.y) / 3,
+      });
+
+      targetCtx.bezierCurveTo(
+        controlOut.x,
+        controlOut.y,
+        controlIn.x,
+        controlIn.y,
+        preview.x,
+        preview.y,
+      );
+    }
+
+    return;
+  }
+
+  for (let index = 1; index < vertices.length; index++) {
+    const point = mapPoint(vertices[index]);
+    targetCtx.lineTo(point.x, point.y);
+  }
+
+  if (previewPoint && !closePath) {
+    const preview = mapPoint(previewPoint);
+    targetCtx.lineTo(preview.x, preview.y);
+  }
+
+  if (closePath) {
+    targetCtx.closePath();
+  }
+}
+
+function drawLassoSelection() {
+  if (currentTool !== "lasso" || !lassoSelection) return;
+
+  const isComplete = lassoSelection.complete;
+  ctx.save();
+  ctx.beginPath();
+  traceLassoPath(
+    ctx,
+    lassoSelection,
+    isComplete,
+    isComplete ? null : lassoPreviewPoint,
+  );
+
+  if (isComplete) {
+    ctx.fillStyle = "rgba(198, 155, 85, 0.08)";
+    ctx.fill();
+  }
+
+  ctx.strokeStyle = "#000000";
+  ctx.lineWidth = 2 / zoom;
+  ctx.setLineDash([5 / zoom, 5 / zoom]);
+  ctx.stroke();
+
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 1 / zoom;
+  ctx.lineDashOffset = 5 / zoom;
+  ctx.stroke();
+
+  if (!isComplete && lassoSelection.mode === "bezier") {
+    drawLassoBezierHandles();
+  }
+
+  ctx.restore();
+}
+
+function drawLassoBezierHandles() {
+  const anchors = lassoSelection.anchors;
+  const handleRadius = 4 / zoom;
+
+  ctx.save();
+  ctx.setLineDash([]);
+  ctx.lineWidth = 1 / zoom;
+
+  anchors.forEach((anchor) => {
+    const controls = [anchor.in, anchor.out].filter(
+      (handle) =>
+        handle &&
+        Math.hypot(handle.x - anchor.x, handle.y - anchor.y) > 0.5 / zoom,
+    );
+
+    controls.forEach((handle) => {
+      ctx.beginPath();
+      ctx.strokeStyle = "#c69b55";
+      ctx.moveTo(anchor.x, anchor.y);
+      ctx.lineTo(handle.x, handle.y);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.fillStyle = "#19151e";
+      ctx.strokeStyle = "#ffffff";
+      ctx.arc(handle.x, handle.y, handleRadius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    });
+
+    ctx.beginPath();
+    ctx.fillStyle = "#ffffff";
+    ctx.strokeStyle = "#c69b55";
+    ctx.arc(anchor.x, anchor.y, 3 / zoom, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  });
+
+  ctx.restore();
+}
+
+function clearLassoSelection() {
+  lassoSelection = null;
+  lassoDrawing = false;
+  lassoPreviewPoint = null;
+  lassoAnchorDragging = false;
+  lassoActiveAnchorIndex = -1;
+  lassoEdgeImageData = null;
+  lassoEdgeScaleX = 1;
+  lassoEdgeScaleY = 1;
+  lassoLastMagneticPoint = null;
+  lassoLastMagneticCursor = null;
+  lassoMagneticDirection = null;
+  renderCanvas();
+}
+
+function prepareLassoEdgeData() {
+  try {
+    const layer = getSelectedImageLayer();
+    if (!layer || !layer.image) {
+      throw new Error("Select an image layer before using Magnetic Lasso.");
+    }
+
+    const scale = Math.min(
+      1,
+      2048 / Math.max(canvas.width, canvas.height),
+    );
+    const edgeCanvas = document.createElement("canvas");
+    edgeCanvas.width = Math.max(1, Math.round(canvas.width * scale));
+    edgeCanvas.height = Math.max(1, Math.round(canvas.height * scale));
+    lassoEdgeScaleX = edgeCanvas.width / canvas.width;
+    lassoEdgeScaleY = edgeCanvas.height / canvas.height;
+
+    const edgeCtx = edgeCanvas.getContext("2d", {
+      willReadFrequently: true,
+    });
+    if (!edgeCtx) {
+      throw new Error("Unable to create the Magnetic Lasso sampling canvas.");
+    }
+
+    edgeCtx.scale(lassoEdgeScaleX, lassoEdgeScaleY);
+    renderImageLayer(layer, edgeCtx);
+    lassoEdgeImageData = edgeCtx.getImageData(
+      0,
+      0,
+      edgeCanvas.width,
+      edgeCanvas.height,
+    );
+    return true;
+  } catch (error) {
+    console.error("Unable to read image pixels for Magnetic Lasso:", error);
+    alert("Magnetic Lasso needs an image that allows pixel sampling.");
+    lassoEdgeImageData = null;
+    lassoEdgeScaleX = 1;
+    lassoEdgeScaleY = 1;
+    return false;
+  }
+}
+
+function getLassoSnapPoint(position) {
+  if (!lassoEdgeImageData) return clampLassoPoint(position);
+
+  const data = lassoEdgeImageData.data;
+  const width = lassoEdgeImageData.width;
+  const height = lassoEdgeImageData.height;
+  const center = clampLassoPoint(position);
+  const scaledCenterX = center.x * lassoEdgeScaleX;
+  const scaledCenterY = center.y * lassoEdgeScaleY;
+  const centerX = Math.round(scaledCenterX);
+  const centerY = Math.round(scaledCenterY);
+  const radius = Math.min(
+    32,
+    Math.max(
+      3,
+      Math.round((16 / zoom) * (lassoEdgeScaleX + lassoEdgeScaleY) / 2),
+    ),
+  );
+
+  const luminance = (x, y) => {
+    const offset = (y * width + x) * 4;
+    const alpha = data[offset + 3] / 255;
+    return (
+      (data[offset] * 0.299 +
+        data[offset + 1] * 0.587 +
+        data[offset + 2] * 0.114) *
+      alpha
+    );
+  };
+
+  let bestPoint = center;
+  let bestScore = 18;
+  const previousPoint = lassoLastMagneticPoint;
+  const previousCursor = lassoLastMagneticCursor;
+  const predictedX = previousPoint
+    ? previousPoint.x * lassoEdgeScaleX +
+      (center.x - previousCursor.x) * lassoEdgeScaleX
+    : scaledCenterX;
+  const predictedY = previousPoint
+    ? previousPoint.y * lassoEdgeScaleY +
+      (center.y - previousCursor.y) * lassoEdgeScaleY
+    : scaledCenterY;
+
+  for (let y = Math.max(1, centerY - radius); y <= Math.min(height - 2, centerY + radius); y++) {
+    for (let x = Math.max(1, centerX - radius); x <= Math.min(width - 2, centerX + radius); x++) {
+      const distance = Math.hypot(x - scaledCenterX, y - scaledCenterY);
+      if (distance > radius) continue;
+
+      const horizontal = luminance(x + 1, y) - luminance(x - 1, y);
+      const vertical = luminance(x, y + 1) - luminance(x, y - 1);
+      const strength = Math.hypot(horizontal, vertical);
+      const continuityDistance = previousPoint
+        ? Math.hypot(x - predictedX, y - predictedY)
+        : 0;
+      let directionPenalty = 0;
+
+      if (previousPoint && lassoMagneticDirection) {
+        const stepX = x / lassoEdgeScaleX - previousPoint.x;
+        const stepY = y / lassoEdgeScaleY - previousPoint.y;
+        const stepLength = Math.hypot(stepX, stepY);
+
+        if (stepLength > 0) {
+          const directionDot =
+            (stepX * lassoMagneticDirection.x +
+              stepY * lassoMagneticDirection.y) /
+            stepLength;
+          directionPenalty = Math.max(0, -directionDot) * 18;
+        }
+      }
+
+      const score =
+        strength -
+        distance * 1.8 -
+        continuityDistance * 0.9 -
+        directionPenalty;
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestPoint = {
+          x: x / lassoEdgeScaleX,
+          y: y / lassoEdgeScaleY,
+        };
+      }
+    }
+  }
+
+  if (previousPoint) {
+    const directionX = bestPoint.x - previousPoint.x;
+    const directionY = bestPoint.y - previousPoint.y;
+    const directionLength = Math.hypot(directionX, directionY);
+
+    if (directionLength > 0.5 / zoom) {
+      lassoMagneticDirection = {
+        x: directionX / directionLength,
+        y: directionY / directionLength,
+      };
+    }
+  }
+
+  lassoLastMagneticPoint = bestPoint;
+  lassoLastMagneticCursor = center;
+  return bestPoint;
+}
+
+function finishLassoSelection() {
+  if (!lassoSelection) return false;
+
+  if (lassoSelection.mode === "bezier") {
+    updateAutoBezierHandles(true);
+  }
+
+  const vertices = getLassoPathPoints(lassoSelection, 12, true);
+  const bounds = getLassoBounds(lassoSelection, true);
+
+  if (
+    vertices.length < 3 ||
+    !bounds ||
+    bounds.width < 1 ||
+    bounds.height < 1 ||
+    getLassoArea(vertices) < 1
+  ) {
+    clearLassoSelection();
+    return false;
+  }
+
+  lassoSelection.complete = true;
+  lassoDrawing = false;
+  lassoPreviewPoint = null;
+  lassoAnchorDragging = false;
+  lassoActiveAnchorIndex = -1;
+  lassoEdgeImageData = null;
+  lassoEdgeScaleX = 1;
+  lassoEdgeScaleY = 1;
+  lassoLastMagneticPoint = null;
+  lassoLastMagneticCursor = null;
+  lassoMagneticDirection = null;
+  renderCanvas();
+  return true;
+}
+
+function beginLassoSelection(position, event) {
+  const layer = getSelectedImageLayer();
+  if (
+    !selectedImage ||
+    !layer ||
+    !layer.image ||
+    layer.isEmptyLayer ||
+    !layer.visible ||
+    layer.locked
+  ) {
+    return true;
+  }
+
+  const point =
+    clampLassoPoint(position);
+
+  if (
+    !lassoSelection ||
+    lassoSelection.complete ||
+    lassoSelection.mode !== lassoMode
+  ) {
+    lassoSelection = {
+      mode: lassoMode,
+      points: [],
+      anchors: [],
+      complete: false,
+    };
+
+    lassoLastMagneticPoint = null;
+    lassoLastMagneticCursor = null;
+    lassoMagneticDirection = null;
+
+    if (lassoMode === "magnetic" && !prepareLassoEdgeData()) {
+      lassoSelection = null;
+      return true;
+    }
+  }
+
+  if (
+    lassoMode === "freehand" ||
+    (lassoMode === "magnetic" && lassoSelection.points.length === 0)
+  ) {
+    const startPoint = getLassoSnapPoint(point);
+    lassoSelection.points = [startPoint];
+    lassoPreviewPoint = null;
+    lassoDrawing = true;
+    canvas.setPointerCapture(event.pointerId);
+    renderCanvas();
+    return true;
+  }
+
+  const vertices = getLassoVertices();
+  if (
+    vertices.length >= 3 &&
+    Math.hypot(point.x - vertices[0].x, point.y - vertices[0].y) <= 12 / zoom
+  ) {
+    finishLassoSelection();
+    return true;
+  }
+
+  if (
+    lassoMode === "magnetic" &&
+    lassoSelection.points.length > 0
+  ) {
+    const snappedPoint = getLassoSnapPoint(point);
+    const lastPoint =
+      lassoSelection.points[lassoSelection.points.length - 1];
+
+    if (Math.hypot(snappedPoint.x - lastPoint.x, snappedPoint.y - lastPoint.y) > 1 / zoom) {
+      lassoSelection.points.push(snappedPoint);
+    }
+
+    if (event.detail >= 2) {
+      finishLassoSelection();
+      return true;
+    }
+
+    lassoDrawing = true;
+    lassoPreviewPoint = snappedPoint;
+    canvas.setPointerCapture(event.pointerId);
+    renderCanvas();
+    return true;
+  }
+
+  if (event.detail >= 2) {
+    return true;
+  }
+
+  if (lassoMode === "bezier") {
+    lassoSelection.anchors.push({
+      x: point.x,
+      y: point.y,
+      in: { ...point },
+      out: { ...point },
+      manualHandles: false,
+    });
+    updateAutoBezierHandles();
+    lassoActiveAnchorIndex = lassoSelection.anchors.length - 1;
+    lassoAnchorDragging = true;
+    canvas.setPointerCapture(event.pointerId);
+  } else {
+    lassoSelection.points.push(point);
+  }
+
+  lassoPreviewPoint = point;
+  renderCanvas();
+  return true;
+}
+
+function mapLassoPointToImage(point, layer, sourceWidth, sourceHeight) {
+  const centerX = layer.x + layer.width / 2;
+  const centerY = layer.y + layer.height / 2;
+  const radians = ((layer.rotation || 0) * Math.PI) / 180;
+  const deltaX = point.x - centerX;
+  const deltaY = point.y - centerY;
+  const unrotatedX =
+    deltaX * Math.cos(radians) + deltaY * Math.sin(radians);
+  const unrotatedY =
+    -deltaX * Math.sin(radians) + deltaY * Math.cos(radians);
+  const localX = centerX + unrotatedX * (layer.flipX ? -1 : 1);
+  const localY = centerY + unrotatedY * (layer.flipY ? -1 : 1);
+
+  return {
+    x: ((localX - layer.x) / layer.width) * sourceWidth,
+    y: ((localY - layer.y) / layer.height) * sourceHeight,
+  };
+}
+
+canvas.addEventListener("dblclick", (event) => {
+  if (
+    currentTool !== "lasso" ||
+    !lassoSelection ||
+    !["polygon", "bezier"].includes(lassoSelection.mode)
+  ) {
+    return;
+  }
+
+  event.preventDefault();
+  finishLassoSelection();
+});
+
+document.addEventListener("keydown", (event) => {
+  if (currentTool !== "lasso") return;
+
+  const activeElement = document.activeElement;
+  const isTyping =
+    activeElement &&
+    (activeElement.tagName === "INPUT" ||
+      activeElement.tagName === "TEXTAREA" ||
+      activeElement.tagName === "SELECT" ||
+      activeElement.isContentEditable);
+
+  if (isTyping || textEditor) return;
+
+  if (event.key === "Escape" && lassoSelection) {
+    event.preventDefault();
+    clearLassoSelection();
+    return;
+  }
+
+  if (
+    event.key === "Enter" &&
+    lassoSelection &&
+    lassoSelection.mode !== "freehand"
+  ) {
+    event.preventDefault();
+    finishLassoSelection();
+  }
+});
+
 // ========================================
 // IMAGE SELECTION OVERLAY
 // ========================================
@@ -1491,9 +2252,22 @@ function drawImageSelection() {
 
   const handleSize = 10 / zoom;
 
+  const centerX = imageX + imageWidth / 2;
+  const centerY = imageY + imageHeight / 2;
+
+  const transform = getSelectedImageTransformMatrix();
+
   ctx.save();
 
-  // Selection border
+  // Apply the same transformation as the image.
+  ctx.translate(centerX, centerY);
+  ctx.rotate(transform.rotation);
+
+  ctx.scale(transform.flipX, transform.flipY);
+
+  ctx.translate(-centerX, -centerY);
+
+  // Selection border.
   ctx.strokeStyle = "#c69b55";
   ctx.lineWidth = 1 / zoom;
   ctx.setLineDash([5 / zoom, 4 / zoom]);
@@ -1502,7 +2276,7 @@ function drawImageSelection() {
 
   ctx.setLineDash([]);
 
-  // Four corner handles
+  // Four corner handles.
   const handles = [
     [imageX, imageY],
     [imageX + imageWidth, imageY],
@@ -1602,6 +2376,75 @@ function drawShapeSelection() {
 }
 
 // ========================================
+// GET SELECTED IMAGE TRANSFORM
+// ========================================
+
+function getSelectedImageTransformMatrix() {
+  const layer = imageLayers.find((item) => item.id === selectedImageLayerId);
+
+  const rotation = ((layer?.rotation || 0) * Math.PI) / 180;
+
+  return {
+    rotation,
+    cos: Math.cos(rotation),
+    sin: Math.sin(rotation),
+    flipX: layer?.flipX ? -1 : 1,
+    flipY: layer?.flipY ? -1 : 1,
+  };
+}
+
+// ========================================
+// TRANSFORM IMAGE POINT TO CANVAS POINT
+// ========================================
+
+function mapImagePointToCanvas(x, y) {
+  const transform = getSelectedImageTransformMatrix();
+
+  const centerX = imageX + imageWidth / 2;
+  const centerY = imageY + imageHeight / 2;
+
+  const dx = (x - centerX) * transform.flipX;
+  const dy = (y - centerY) * transform.flipY;
+
+  return {
+    x: centerX + dx * transform.cos - dy * transform.sin,
+    y: centerY + dx * transform.sin + dy * transform.cos,
+  };
+}
+
+// ========================================
+// TRANSFORM IMAGE VECTOR TO CANVAS VECTOR
+// ========================================
+
+function mapImageVectorToCanvas(x, y) {
+  const transform = getSelectedImageTransformMatrix();
+
+  const dx = x * transform.flipX;
+  const dy = y * transform.flipY;
+
+  return {
+    x: dx * transform.cos - dy * transform.sin,
+    y: dx * transform.sin + dy * transform.cos,
+  };
+}
+
+// ========================================
+// TRANSFORM CANVAS VECTOR TO IMAGE VECTOR
+// ========================================
+
+function mapCanvasVectorToImage(x, y) {
+  const transform = getSelectedImageTransformMatrix();
+
+  const rotatedX = x * transform.cos + y * transform.sin;
+  const rotatedY = -x * transform.sin + y * transform.cos;
+
+  return {
+    x: rotatedX / transform.flipX,
+    y: rotatedY / transform.flipY,
+  };
+}
+
+// ========================================
 // IMAGE RESIZE HANDLE DETECTION
 // ========================================
 
@@ -1611,13 +2454,13 @@ function getImageResizeHandle(position) {
   const hitSize = 12 / zoom;
 
   const handles = {
-    nw: { x: imageX, y: imageY },
-    ne: { x: imageX + imageWidth, y: imageY },
-    sw: { x: imageX, y: imageY + imageHeight },
-    se: {
-      x: imageX + imageWidth,
-      y: imageY + imageHeight,
-    },
+    nw: mapImagePointToCanvas(imageX, imageY),
+
+    ne: mapImagePointToCanvas(imageX + imageWidth, imageY),
+
+    sw: mapImagePointToCanvas(imageX, imageY + imageHeight),
+
+    se: mapImagePointToCanvas(imageX + imageWidth, imageY + imageHeight),
   };
 
   for (const [name, point] of Object.entries(handles)) {
@@ -1742,28 +2585,28 @@ function startImageResize(handle) {
     height: imageHeight,
   };
 
-  // Opposite corner remains fixed
-  if (handle === "se") {
-    imageResizeAnchor = {
-      x: imageX,
-      y: imageY,
-    };
-  } else if (handle === "nw") {
-    imageResizeAnchor = {
+  const oppositeHandles = {
+    se: "nw",
+    nw: "se",
+    ne: "sw",
+    sw: "ne",
+  };
+
+  const corners = {
+    nw: { x: imageX, y: imageY },
+    ne: { x: imageX + imageWidth, y: imageY },
+    sw: { x: imageX, y: imageY + imageHeight },
+    se: {
       x: imageX + imageWidth,
       y: imageY + imageHeight,
-    };
-  } else if (handle === "ne") {
-    imageResizeAnchor = {
-      x: imageX,
-      y: imageY + imageHeight,
-    };
-  } else {
-    imageResizeAnchor = {
-      x: imageX + imageWidth,
-      y: imageY,
-    };
-  }
+    },
+  };
+
+  const oppositeHandle = oppositeHandles[handle];
+
+  const oppositeCorner = corners[oppositeHandle];
+
+  imageResizeAnchor = mapImagePointToCanvas(oppositeCorner.x, oppositeCorner.y);
 
   imageResizeStartWidth = imageWidth;
 }
@@ -1775,43 +2618,51 @@ function startImageResize(handle) {
 function updateImageResize(position) {
   if (!imageResizeAnchor || !imageResizeHandle) return;
 
-  let newWidth;
-  let newHeight;
-
-  const aspectRatio = importedImage.width / importedImage.height;
-
   const anchor = imageResizeAnchor;
 
-  // Calculate width based on the dragged corner
-  if (imageResizeHandle === "se" || imageResizeHandle === "ne") {
-    newWidth = position.x - anchor.x;
-  } else {
-    newWidth = anchor.x - position.x;
-  }
+  const aspectRatio = imageResizeBefore.width / imageResizeBefore.height;
 
-  // Prevent negative dimensions and extremely small images
-  newWidth = Math.max(10, Math.abs(newWidth));
+  const handleSigns = {
+    nw: { x: -1, y: -1 },
+    ne: { x: 1, y: -1 },
+    sw: { x: -1, y: 1 },
+    se: { x: 1, y: 1 },
+  };
 
-  // Preserve the original image proportions
-  newHeight = newWidth / aspectRatio;
+  const signs = handleSigns[imageResizeHandle];
 
+  if (!signs || !aspectRatio) return;
+
+  // Convert mouse movement into image coordinates.
+  const localMovement = mapCanvasVectorToImage(
+    position.x - anchor.x,
+    position.y - anchor.y,
+  );
+
+  // Calculate the new width while preserving aspect ratio.
+  const projectedWidth =
+    (signs.x * localMovement.x + (signs.y * localMovement.y) / aspectRatio) /
+    (1 + 1 / (aspectRatio * aspectRatio));
+
+  const newWidth = Math.max(10, projectedWidth);
+  const newHeight = newWidth / aspectRatio;
+
+  // Find the fixed opposite corner in image coordinates.
+  const anchorOffset = mapImageVectorToCanvas(
+    (-signs.x * newWidth) / 2,
+    (-signs.y * newHeight) / 2,
+  );
+
+  // Calculate the new image center.
+  const centerX = anchor.x - anchorOffset.x;
+  const centerY = anchor.y - anchorOffset.y;
+
+  // Update image dimensions and position.
   imageWidth = newWidth;
   imageHeight = newHeight;
 
-  // Position based on the fixed opposite corner
-  if (imageResizeHandle === "se") {
-    imageX = anchor.x;
-    imageY = anchor.y;
-  } else if (imageResizeHandle === "nw") {
-    imageX = anchor.x - imageWidth;
-    imageY = anchor.y - imageHeight;
-  } else if (imageResizeHandle === "ne") {
-    imageX = anchor.x;
-    imageY = anchor.y - imageHeight;
-  } else {
-    imageX = anchor.x - imageWidth;
-    imageY = anchor.y;
-  }
+  imageX = centerX - newWidth / 2;
+  imageY = centerY - newHeight / 2;
 
   renderCanvas();
 }
@@ -2333,7 +3184,7 @@ function cloneMarqueeCanvas(source) {
 // ========================================
 
 function createMarqueeClearedCanvas(source, layer, bounds) {
-  if (!source || !layer || !bounds) return null;
+  if (!source || !layer) return null;
 
   const sourceWidth = source.naturalWidth || source.width;
   const sourceHeight = source.naturalHeight || source.height;
@@ -2353,6 +3204,25 @@ function createMarqueeClearedCanvas(source, layer, bounds) {
   if (!resultCtx) return null;
 
   resultCtx.drawImage(source, 0, 0, sourceWidth, sourceHeight);
+
+  if (currentTool === "lasso" && lassoSelection?.complete) {
+    resultCtx.save();
+    resultCtx.beginPath();
+    traceLassoPath(
+      resultCtx,
+      lassoSelection,
+      true,
+      null,
+      (point) =>
+        mapLassoPointToImage(point, layer, sourceWidth, sourceHeight),
+    );
+    resultCtx.clip();
+    resultCtx.clearRect(0, 0, sourceWidth, sourceHeight);
+    resultCtx.restore();
+    return result;
+  }
+
+  if (!bounds) return null;
 
   // Convert canvas coordinates into image pixel coordinates.
   const scaleX = sourceWidth / layer.width;
@@ -2451,10 +3321,13 @@ function restoreMarqueeImageState(layer, state) {
 
 function applyMarqueeDelete() {
   const layer = getSelectedImageLayer();
+  const hasCompleteSelection =
+    currentTool === "lasso"
+      ? Boolean(lassoSelection?.complete)
+      : marqueeSelectionComplete && Boolean(marqueeSelection);
 
   if (
-    !marqueeSelectionComplete ||
-    !marqueeSelection ||
+    !hasCompleteSelection ||
     !selectedImage ||
     !layer ||
     !layer.image ||
@@ -2880,10 +3753,6 @@ function applyCanvasCrop() {
 function renderImageLayer(layer, targetCtx = ctx) {
   if (!layer.visible || !layer.image) return;
 
-  // Apply layer opacity.
-  targetCtx.save();
-  targetCtx.globalAlpha = layer.opacity ?? 1;
-
   // Synchronize the selected image.
   if (layer.id === selectedImageLayerId) {
     layer.image = importedImage;
@@ -2893,8 +3762,32 @@ function renderImageLayer(layer, targetCtx = ctx) {
     layer.height = imageHeight;
   }
 
-  // If this image has no shape mask, draw it normally.
+  // ========================================
+  // APPLY LAYER TRANSFORM
+  // ========================================
+
+  const centerX = layer.x + layer.width / 2;
+  const centerY = layer.y + layer.height / 2;
+
+  const rotation = ((layer.rotation || 0) * Math.PI) / 180;
+
+  targetCtx.save();
+
+  targetCtx.globalAlpha = layer.opacity ?? 1;
+
+  targetCtx.translate(centerX, centerY);
+  targetCtx.rotate(rotation);
+
+  targetCtx.scale(layer.flipX ? -1 : 1, layer.flipY ? -1 : 1);
+
+  targetCtx.translate(-centerX, -centerY);
+
+  // ========================================
+  // NORMAL IMAGE WITHOUT SHAPE MASK
+  // ========================================
+
   if (!layer.shapeMaskCanvas) {
+    // Draw the image.
     targetCtx.drawImage(
       layer.image,
       layer.x,
@@ -2903,13 +3796,8 @@ function renderImageLayer(layer, targetCtx = ctx) {
       layer.height,
     );
 
-    targetCtx.restore();
-
-    // Draw this layer's own drawings.
+    // Draw this layer's drawings.
     if (layer.drawingCanvas) {
-      targetCtx.save();
-      targetCtx.globalAlpha = layer.opacity ?? 1;
-
       targetCtx.drawImage(
         layer.drawingCanvas,
         layer.x,
@@ -2917,11 +3805,9 @@ function renderImageLayer(layer, targetCtx = ctx) {
         layer.width,
         layer.height,
       );
-
-      targetCtx.restore();
     }
 
-    // Draw restored original pixels over the processed image.
+    // Restore original pixels.
     if (
       layer.backgroundRemoved &&
       layer.originalImage &&
@@ -2939,15 +3825,14 @@ function renderImageLayer(layer, targetCtx = ctx) {
       );
 
       restoreCtx.globalCompositeOperation = "source-over";
+
       restoreCtx.drawImage(layer.originalImage, 0, 0);
 
       restoreCtx.globalCompositeOperation = "destination-in";
+
       restoreCtx.drawImage(layer.restoreMaskCanvas, 0, 0);
 
       restoreCtx.globalCompositeOperation = "source-over";
-
-      targetCtx.save();
-      targetCtx.globalAlpha = layer.opacity ?? 1;
 
       targetCtx.drawImage(
         layer.restoreLayerCanvas,
@@ -2956,16 +3841,20 @@ function renderImageLayer(layer, targetCtx = ctx) {
         layer.width,
         layer.height,
       );
-
-      targetCtx.restore();
     }
+
+    // Restore outer transformation.
+    targetCtx.restore();
 
     return;
   }
 
-  // RENDER IMAGE WITH SHAPE MASK
+  // ========================================
+  // IMAGE WITH SHAPE MASK
+  // ========================================
 
   const sourceWidth = layer.image.naturalWidth || layer.image.width;
+
   const sourceHeight = layer.image.naturalHeight || layer.image.height;
 
   const imageComposite = document.createElement("canvas");
@@ -2980,10 +3869,13 @@ function renderImageLayer(layer, targetCtx = ctx) {
     return;
   }
 
-  // Draw the processed image.
+  // Draw processed image.
   compositeCtx.drawImage(layer.image, 0, 0, sourceWidth, sourceHeight);
 
-  // Add restored original pixels.
+  // ========================================
+  // ADD RESTORED ORIGINAL PIXELS
+  // ========================================
+
   if (
     layer.backgroundRemoved &&
     layer.originalImage &&
@@ -3001,9 +3893,11 @@ function renderImageLayer(layer, targetCtx = ctx) {
     );
 
     restoreCtx.globalCompositeOperation = "source-over";
+
     restoreCtx.drawImage(layer.originalImage, 0, 0);
 
     restoreCtx.globalCompositeOperation = "destination-in";
+
     restoreCtx.drawImage(layer.restoreMaskCanvas, 0, 0);
 
     restoreCtx.globalCompositeOperation = "source-over";
@@ -3017,7 +3911,10 @@ function renderImageLayer(layer, targetCtx = ctx) {
     );
   }
 
-  // Apply the shape mask to this image only.
+  // ========================================
+  // APPLY SHAPE MASK
+  // ========================================
+
   compositeCtx.globalCompositeOperation = "destination-in";
 
   compositeCtx.drawImage(
@@ -3030,7 +3927,7 @@ function renderImageLayer(layer, targetCtx = ctx) {
 
   compositeCtx.globalCompositeOperation = "source-over";
 
-  // Draw masked image onto target canvas.
+  // Draw masked image.
   targetCtx.drawImage(
     imageComposite,
     layer.x,
@@ -3039,17 +3936,22 @@ function renderImageLayer(layer, targetCtx = ctx) {
     layer.height,
   );
 
-  targetCtx.restore();
+  // ========================================
+  // DRAW LAYER DRAWINGS
+  // ========================================
 
-  // Draw this layer's own drawings.
   if (layer.drawingCanvas) {
-    targetCtx.save();
-    targetCtx.globalAlpha = layer.opacity ?? 1;
-
-    targetCtx.drawImage(layer.drawingCanvas, 0, 0);
-
-    targetCtx.restore();
+    targetCtx.drawImage(
+      layer.drawingCanvas,
+      layer.x,
+      layer.y,
+      layer.width,
+      layer.height,
+    );
   }
+
+  // Restore outer transformation.
+  targetCtx.restore();
 }
 
 // ========================================
@@ -3121,6 +4023,7 @@ function renderCanvas(includeSelection = true) {
   if (includeSelection) {
     drawImageSelection();
     drawMarqueeSelection();
+    drawLassoSelection();
     drawShapeSelection();
     drawTextSelection();
 
@@ -3410,7 +4313,20 @@ function renderClippedLayer(item) {
 function drawText(action, targetCtx = drawingCtx) {
   if (!action || !action.text || !targetCtx) return;
 
+  const bounds = getTextBounds(action);
+
+  const transform = getTextTransform(action);
+
   targetCtx.save();
+
+  // Apply rotation and flipping around text center.
+  targetCtx.translate(transform.centerX, transform.centerY);
+
+  targetCtx.rotate(transform.rotation);
+
+  targetCtx.scale(transform.flipX, transform.flipY);
+
+  targetCtx.translate(-transform.centerX, -transform.centerY);
 
   targetCtx.globalCompositeOperation = "source-over";
   targetCtx.fillStyle = action.color;
@@ -3420,8 +4336,6 @@ function drawText(action, targetCtx = drawingCtx) {
 
   const lines = action.text.split("\n");
   const lineHeight = action.size * 1.2;
-
-  const bounds = getTextBounds(action);
 
   lines.forEach((line, index) => {
     let drawX = action.x;
@@ -3740,8 +4654,6 @@ imageInput.addEventListener("change", (event) => {
     updateLayersPanel();
     fitCanvas();
 
-    imageInfo.textContent = `${image.naturalWidth} × ${image.naturalHeight} PX`;
-
     imageInput.value = "";
     URL.revokeObjectURL(objectURL);
   };
@@ -3930,6 +4842,7 @@ removeBackgroundBtn?.addEventListener("click", async () => {
 const toolButtons = {
   move: document.getElementById("moveTool"),
   marquee: document.getElementById("marqueeTool"),
+  lasso: document.getElementById("lassoTool"),
   crop: document.getElementById("cropTool"),
   brush: document.getElementById("brushTool"),
   eraser: document.getElementById("eraserTool"),
@@ -3946,6 +4859,10 @@ function selectTool(toolName) {
   }
 
   currentTool = toolName;
+
+  if (toolName === "lasso") {
+    clearLassoSelection();
+  }
 
   // ========================================
   // INITIALIZE FULL CANVAS CROP SELECTION
@@ -3973,7 +4890,7 @@ function selectTool(toolName) {
   if (toolName === "text") {
     selectedTextAction = null;
 
-    textContent = "";
+    textContent = "Lorem ipsum";
     textSize = Number(textSizeInput?.defaultValue || 40);
     textColor = textColorInput?.defaultValue || "#ffffff";
     textFont = textFontInput?.value || "Arial";
@@ -4009,16 +4926,7 @@ function selectTool(toolName) {
 
   updateToolSettingsVisibility(toolName);
 
-  canvas.style.cursor =
-    toolName === "text"
-      ? "text"
-      : toolName === "marquee"
-        ? "crosshair"
-        : toolName === "brush" ||
-            toolName === "eraser" ||
-            toolName === "restore"
-          ? "none"
-          : "default";
+  updateCanvasCursor(toolName);
 
   updateBrushCursor();
   renderCanvas();
@@ -4135,6 +5043,54 @@ canvas.addEventListener("pointerenter", (event) => {
   updateBrushCursor();
 });
 
+// ========================================
+// CHECK WHETHER POINTER IS INSIDE IMAGE
+// ========================================
+
+function isPointInsideImageLayer(position, layer) {
+  if (!layer || !layer.image || layer.isEmptyLayer) {
+    return false;
+  }
+
+  const x =
+    layer.id === selectedImageLayerId && selectedImage ? imageX : layer.x;
+
+  const y =
+    layer.id === selectedImageLayerId && selectedImage ? imageY : layer.y;
+
+  const width =
+    layer.id === selectedImageLayerId && selectedImage
+      ? imageWidth
+      : layer.width;
+
+  const height =
+    layer.id === selectedImageLayerId && selectedImage
+      ? imageHeight
+      : layer.height;
+
+  const centerX = x + width / 2;
+  const centerY = y + height / 2;
+
+  const rotation = ((layer.rotation || 0) * Math.PI) / 180;
+
+  const cos = Math.cos(rotation);
+  const sin = Math.sin(rotation);
+
+  const dx = position.x - centerX;
+  const dy = position.y - centerY;
+
+  // Convert pointer into the image's local coordinates.
+  const localX = (dx * cos + dy * sin) / (layer.flipX ? -1 : 1);
+
+  const localY = (-dx * sin + dy * cos) / (layer.flipY ? -1 : 1);
+
+  return Math.abs(localX) <= width / 2 && Math.abs(localY) <= height / 2;
+}
+
+// ========================================
+// TOOL CURSOR DETECTION
+// ========================================
+
 canvas.addEventListener("pointermove", (event) => {
   cursorInsideCanvas = true;
   cursorX = event.clientX;
@@ -4142,58 +5098,100 @@ canvas.addEventListener("pointermove", (event) => {
 
   const position = getCanvasCoordinates(event);
 
+  // ========================================
+  // TEXT TOOL CURSOR
+  // ========================================
+
   if (currentTool === "text") {
-    // Check resize handles first.
     if (selectedTextAction) {
       const handle = getTextResizeHandle(position, selectedTextAction);
 
-      if (handle) {
-        const cursorMap = {
-          nw: "nwse-resize",
-          se: "nwse-resize",
-          ne: "nesw-resize",
-          sw: "nesw-resize",
-        };
+      const cursorMap = {
+        nw: "nwse-resize",
+        se: "nwse-resize",
+        ne: "nesw-resize",
+        sw: "nesw-resize",
+      };
 
+      if (handle) {
         canvas.style.cursor = cursorMap[handle];
-      } else {
-        const hitText = findTextAtPosition(position);
-        canvas.style.cursor = hitText ? "move" : "text";
+        return;
       }
-    } else {
-      const hitText = findTextAtPosition(position);
-      canvas.style.cursor = hitText ? "move" : "text";
     }
-  } else if (currentTool === "move") {
+
+    const hitText = findTextAtPosition(position);
+
+    canvas.style.cursor = hitText ? "move" : "text";
+
+    return;
+  }
+
+  // ========================================
+  // MOVE TOOL CURSOR
+  // ========================================
+
+  if (currentTool === "move") {
+    // 1. IMAGE RESIZE HANDLES
+    if (selectedImage) {
+      const handle = getImageResizeHandle(position);
+
+      const cursorMap = {
+        nw: "nwse-resize",
+        se: "nwse-resize",
+        ne: "nesw-resize",
+        sw: "nesw-resize",
+      };
+
+      if (handle) {
+        canvas.style.cursor = cursorMap[handle];
+        return;
+      }
+    }
+
+    // 2. TEXT RESIZE HANDLES
     if (selectedTextAction) {
       const handle = getTextResizeHandle(position, selectedTextAction);
 
+      const cursorMap = {
+        nw: "nwse-resize",
+        se: "nwse-resize",
+        ne: "nesw-resize",
+        sw: "nesw-resize",
+      };
+
       if (handle) {
-        const cursorMap = {
-          nw: "nwse-resize",
-          se: "nwse-resize",
-          ne: "nesw-resize",
-          sw: "nesw-resize",
-        };
-
         canvas.style.cursor = cursorMap[handle];
-      } else {
-        const hitText = findTextAtPosition(position);
-        canvas.style.cursor = hitText ? "move" : "default";
+        return;
       }
-    } else {
-      const hitText = findTextAtPosition(position);
-      canvas.style.cursor = hitText ? "move" : "default";
     }
+
+    // 3. HOVER OVER TEXT
+    const hitText = findTextAtPosition(position);
+
+    if (hitText) {
+      canvas.style.cursor = "move";
+      return;
+    }
+
+    // 4. HOVER OVER IMAGE LAYERS
+    const hitImage = [...imageLayers].reverse().find((layer) => {
+      if (!layer.visible || layer.locked) {
+        return false;
+      }
+
+      return isPointInsideImageLayer(position, layer);
+    });
+
+    canvas.style.cursor = hitImage ? "move" : "default";
+
+    return;
   }
 
-  if (
-    currentTool !== "move" ||
-    !selectedTextAction ||
-    !getTextResizeHandle(position, selectedTextAction)
-  ) {
-    updateBrushCursor();
-  }
+  // ========================================
+  // OTHER TOOL CURSORS
+  // ========================================
+
+  updateBrushCursor();
 });
 
 canvas.addEventListener("pointerleave", () => {
@@ -4279,12 +5277,6 @@ if (shapeSizeInput) {
 function updateTextStyleButtons() {
   textBoldBtn?.classList.toggle("active", textBold);
   textItalicBtn?.classList.toggle("active", textItalic);
-
-  textAlignLeftBtn?.classList.toggle("active", textAlign === "left");
-
-  textAlignCenterBtn?.classList.toggle("active", textAlign === "center");
-
-  textAlignRightBtn?.classList.toggle("active", textAlign === "right");
 }
 
 // ========================================
@@ -4437,32 +5429,6 @@ textItalicBtn?.addEventListener("click", () => {
   }
 });
 
-// ========================================
-// ALIGNMENT
-// ========================================
-
-function setTextAlignment(alignment) {
-  textAlign = alignment;
-
-  updateTextStyleButtons();
-
-  if (selectedTextAction) {
-    updateSelectedTextStyle("align", alignment);
-  }
-}
-
-textAlignLeftBtn?.addEventListener("click", () => {
-  setTextAlignment("left");
-});
-
-textAlignCenterBtn?.addEventListener("click", () => {
-  setTextAlignment("center");
-});
-
-textAlignRightBtn?.addEventListener("click", () => {
-  setTextAlignment("right");
-});
-
 updateTextStyleButtons();
 
 // ========================================
@@ -4470,6 +5436,11 @@ updateTextStyleButtons();
 // ========================================
 
 function createTextLayer(textAction) {
+  // Initialize text rotation.
+  textAction.rotation ??= 0;
+  textAction.flipX ??= false;
+  textAction.flipY ??= false;
+
   const textLayer = {
     id: nextTextLayerId++,
     name: `Text Layer ${nextTextLayerId - 1}`,
@@ -4627,6 +5598,7 @@ function deleteTextLayer(layerId) {
 
   renderCanvas();
   updateLayersPanel();
+  updateToolSettingsVisibility(currentTool);
 }
 
 // ========================================
@@ -4733,13 +5705,7 @@ addTextBtn?.addEventListener("click", () => {
     return;
   }
 
-  textContent = textContentInput?.value || "";
-
-  if (!textContent.trim()) {
-    alert("Please enter some text first.");
-    textContentInput?.focus();
-    return;
-  }
+  textContent = textContentInput?.value?.trim() || "Lorem ipsum";
 
   textSize = Number(textSizeInput?.value || textSize);
   textColor = textColorInput?.value || textColor;
@@ -4839,14 +5805,17 @@ function findTextAtPosition(position) {
 
     const action = layer.action;
 
+    // Convert canvas position into text's local coordinates.
+    const localPosition = mapCanvasPointToText(action, position.x, position.y);
+
     const bounds = getTextBounds(action);
     const padding = Math.max(5, action.size * 0.12);
 
     const inside =
-      position.x >= bounds.x - padding &&
-      position.x <= bounds.x + bounds.width + padding &&
-      position.y >= bounds.y - padding &&
-      position.y <= bounds.y + bounds.height + padding;
+      localPosition.x >= bounds.x - padding &&
+      localPosition.x <= bounds.x + bounds.width + padding &&
+      localPosition.y >= bounds.y - padding &&
+      localPosition.y <= bounds.y + bounds.height + padding;
 
     if (inside) return action;
   }
@@ -4885,6 +5854,65 @@ function findShapeAtPosition(position) {
 }
 
 // ========================================
+// TEXT TRANSFORM HELPERS
+// ========================================
+
+function getTextTransform(action) {
+  const bounds = getTextBounds(action);
+
+  const centerX = bounds.x + bounds.width / 2;
+  const centerY = bounds.y + bounds.height / 2;
+
+  const rotation = ((action.rotation || 0) * Math.PI) / 180;
+
+  return {
+    bounds,
+    centerX,
+    centerY,
+    rotation,
+    cos: Math.cos(rotation),
+    sin: Math.sin(rotation),
+    flipX: action.flipX ? -1 : 1,
+    flipY: action.flipY ? -1 : 1,
+  };
+}
+
+// ========================================
+// TEXT POINT TO CANVAS POINT
+// ========================================
+
+function mapTextPointToCanvas(action, x, y) {
+  const t = getTextTransform(action);
+
+  const dx = (x - t.centerX) * t.flipX;
+  const dy = (y - t.centerY) * t.flipY;
+
+  return {
+    x: t.centerX + dx * t.cos - dy * t.sin,
+    y: t.centerY + dx * t.sin + dy * t.cos,
+  };
+}
+
+// ========================================
+// CANVAS POINT TO TEXT POINT
+// ========================================
+
+function mapCanvasPointToText(action, x, y) {
+  const t = getTextTransform(action);
+
+  const dx = x - t.centerX;
+  const dy = y - t.centerY;
+
+  const rotatedX = dx * t.cos + dy * t.sin;
+  const rotatedY = -dx * t.sin + dy * t.cos;
+
+  return {
+    x: t.centerX + rotatedX / t.flipX,
+    y: t.centerY + rotatedY / t.flipY,
+  };
+}
+
+// ========================================
 // RESIZE HANDLE DETECTION
 // ========================================
 
@@ -4895,14 +5923,17 @@ function getTextResizeHandle(position, action) {
   const hitSize = 12 / zoom;
 
   const handles = {
-    nw: { x: bounds.x, y: bounds.y },
-    ne: { x: bounds.x + bounds.width, y: bounds.y },
-    sw: { x: bounds.x, y: bounds.y + bounds.height },
+    nw: mapTextPointToCanvas(action, bounds.x, bounds.y),
 
-    se: {
-      x: bounds.x + bounds.width,
-      y: bounds.y + bounds.height,
-    },
+    ne: mapTextPointToCanvas(action, bounds.x + bounds.width, bounds.y),
+
+    sw: mapTextPointToCanvas(action, bounds.x, bounds.y + bounds.height),
+
+    se: mapTextPointToCanvas(
+      action,
+      bounds.x + bounds.width,
+      bounds.y + bounds.height,
+    ),
   };
 
   for (const [name, point] of Object.entries(handles)) {
@@ -4932,29 +5963,45 @@ function startTextResize(action, handle, position) {
 
   resizeStartSize = action.size;
 
-  let anchorX;
-  let anchorY;
+  // Find the opposite corner.
+  const oppositeCorners = {
+    se: {
+      x: bounds.x,
+      y: bounds.y,
+    },
 
-  if (handle === "se") {
-    anchorX = bounds.x;
-    anchorY = bounds.y;
-  } else if (handle === "nw") {
-    anchorX = bounds.x + bounds.width;
-    anchorY = bounds.y + bounds.height;
-  } else if (handle === "ne") {
-    anchorX = bounds.x;
-    anchorY = bounds.y + bounds.height;
-  } else {
-    anchorX = bounds.x + bounds.width;
-    anchorY = bounds.y;
-  }
+    nw: {
+      x: bounds.x + bounds.width,
+      y: bounds.y + bounds.height,
+    },
 
-  resizeAnchor = {
-    x: anchorX,
-    y: anchorY,
+    ne: {
+      x: bounds.x,
+      y: bounds.y + bounds.height,
+    },
+
+    sw: {
+      x: bounds.x + bounds.width,
+      y: bounds.y,
+    },
   };
 
-  resizeStartDistance = Math.hypot(position.x - anchorX, position.y - anchorY);
+  const opposite = oppositeCorners[handle];
+
+  if (!opposite) return;
+
+  // Convert opposite corner to actual canvas position.
+  const anchor = mapTextPointToCanvas(action, opposite.x, opposite.y);
+
+  resizeAnchor = {
+    x: anchor.x,
+    y: anchor.y,
+  };
+
+  resizeStartDistance = Math.hypot(
+    position.x - anchor.x,
+    position.y - anchor.y,
+  );
 
   if (resizeStartDistance < 1) {
     resizeStartDistance = 1;
@@ -4977,26 +6024,53 @@ function updateTextResize(action, position) {
 
   const newSize = Math.max(8, Math.min(500, resizeStartSize * scale));
 
+  const anchorSigns = {
+    se: { x: -1, y: -1 },
+    nw: { x: 1, y: 1 },
+    ne: { x: -1, y: 1 },
+    sw: { x: 1, y: -1 },
+  };
+
+  const signs = anchorSigns[resizeHandle];
+
+  if (!signs) return;
+
   action.size = newSize;
 
-  const newBounds = getTextBounds(action);
+  // Calculate new bounds relative to the text origin.
+  const newBounds = getTextBounds({
+    ...action,
+    x: 0,
+    y: 0,
+  });
 
-  if (resizeHandle === "se") {
-    action.x = resizeAnchor.x;
-    action.y = resizeAnchor.y;
-  } else if (resizeHandle === "nw") {
-    action.x = resizeAnchor.x - newBounds.width;
-    action.y = resizeAnchor.y - newBounds.height;
-  } else if (resizeHandle === "ne") {
-    action.x = resizeAnchor.x;
-    action.y = resizeAnchor.y - newBounds.height;
-  } else if (resizeHandle === "sw") {
-    action.x = resizeAnchor.x - newBounds.width;
-    action.y = resizeAnchor.y;
-  }
+  const halfWidth = newBounds.width / 2;
+  const halfHeight = newBounds.height / 2;
 
-  // Keep Text Settings synchronized while resizing
+  const rotation = ((action.rotation || 0) * Math.PI) / 180;
 
+  const cos = Math.cos(rotation);
+  const sin = Math.sin(rotation);
+
+  const flipX = action.flipX ? -1 : 1;
+  const flipY = action.flipY ? -1 : 1;
+
+  // Include flipping when calculating the fixed corner.
+  const localX = signs.x * halfWidth * flipX;
+  const localY = signs.y * halfHeight * flipY;
+
+  const offsetX = cos * localX - sin * localY;
+  const offsetY = sin * localX + cos * localY;
+
+  // Keep the opposite corner fixed.
+  const centerX = resizeAnchor.x - offsetX;
+  const centerY = resizeAnchor.y - offsetY;
+
+  action.x = centerX - (newBounds.x + halfWidth);
+
+  action.y = centerY - (newBounds.y + halfHeight);
+
+  // Synchronize text settings.
   if (textSizeInput) {
     textSizeInput.value = Math.round(action.size);
   }
@@ -5005,11 +6079,8 @@ function updateTextResize(action, position) {
     textSizeValue.textContent = `${Math.round(action.size)} px`;
   }
 
-  textSizeInput.value = Math.round(action.size);
-
   rebuildDrawingLayer();
 }
-
 // ========================================
 // INLINE TEXT EDITOR POSITION
 // ========================================
@@ -5261,6 +6332,30 @@ function hideAlignmentGuides() {
 }
 
 // ========================================
+// GET ROTATED IMAGE BOUNDARIES
+// ========================================
+
+function getRotatedImageBounds(x, y, width, height, rotation = 0) {
+  const centerX = x + width / 2;
+  const centerY = y + height / 2;
+
+  const radians = (rotation * Math.PI) / 180;
+
+  const cos = Math.abs(Math.cos(radians));
+  const sin = Math.abs(Math.sin(radians));
+
+  const rotatedWidth = cos * width + sin * height;
+  const rotatedHeight = sin * width + cos * height;
+
+  return {
+    x: centerX - rotatedWidth / 2,
+    y: centerY - rotatedHeight / 2,
+    width: rotatedWidth,
+    height: rotatedHeight,
+  };
+}
+
+// ========================================
 // SMART ALIGNMENT + MAGNETIC SNAP
 // ========================================
 
@@ -5273,6 +6368,29 @@ function updateAlignmentGuides(x, y, width, height) {
   let snappedX = x;
   let snappedY = y;
 
+  // Get selected layer rotation.
+  const selectedLayer = imageLayers.find(
+    (layer) => layer.id === selectedImageLayerId,
+  );
+
+  const rotation = selectedLayer?.rotation || 0;
+
+  // Calculate actual visible boundaries.
+  const selectedBounds = getRotatedImageBounds(x, y, width, height, rotation);
+
+  const {
+    x: visibleLeft,
+    y: visibleTop,
+    width: visibleWidth,
+    height: visibleHeight,
+  } = selectedBounds;
+
+  const visibleRight = visibleLeft + visibleWidth;
+  const visibleBottom = visibleTop + visibleHeight;
+
+  const visibleCenterX = visibleLeft + visibleWidth / 2;
+  const visibleCenterY = visibleTop + visibleHeight / 2;
+
   const canvasRect = canvas.getBoundingClientRect();
   const stageRect = canvasStage.getBoundingClientRect();
 
@@ -5282,7 +6400,10 @@ function updateAlignmentGuides(x, y, width, height) {
   const canvasLeft = canvasRect.left - stageRect.left;
   const canvasTop = canvasRect.top - stageRect.top;
 
+  // ========================================
   // HIDE ALL GUIDES FIRST
+  // ========================================
+
   verticalGuide.hidden = true;
   horizontalGuide.hidden = true;
 
@@ -5316,7 +6437,7 @@ function updateAlignmentGuides(x, y, width, height) {
   }
 
   // CANVAS CENTER
-  checkXSnap(canvasCenterX - (x + width / 2), verticalGuide, canvasCenterX);
+  checkXSnap(canvasCenterX - visibleCenterX, verticalGuide, canvasCenterX);
 
   // ========================================
   // FIND BEST Y-AXIS SNAP
@@ -5340,7 +6461,7 @@ function updateAlignmentGuides(x, y, width, height) {
   }
 
   // CANVAS CENTER
-  checkYSnap(canvasCenterY - (y + height / 2), horizontalGuide, canvasCenterY);
+  checkYSnap(canvasCenterY - visibleCenterY, horizontalGuide, canvasCenterY);
 
   // ========================================
   // CHECK OTHER IMAGE LAYERS
@@ -5349,38 +6470,50 @@ function updateAlignmentGuides(x, y, width, height) {
   imageLayers.forEach((layer) => {
     if (layer.id === selectedImageLayerId) return;
 
-    const otherLeft = layer.x;
-    const otherRight = layer.x + layer.width;
-    const otherTop = layer.y;
-    const otherBottom = layer.y + layer.height;
+    if (!layer.visible || !layer.image) return;
 
-    const otherCenterX = layer.x + layer.width / 2;
-    const otherCenterY = layer.y + layer.height / 2;
+    // Get the other layer's rotated boundaries.
+    const otherBounds = getRotatedImageBounds(
+      layer.x,
+      layer.y,
+      layer.width,
+      layer.height,
+      layer.rotation || 0,
+    );
+
+    const otherLeft = otherBounds.x;
+    const otherRight = otherBounds.x + otherBounds.width;
+
+    const otherTop = otherBounds.y;
+    const otherBottom = otherBounds.y + otherBounds.height;
+
+    const otherCenterX = otherLeft + otherBounds.width / 2;
+    const otherCenterY = otherTop + otherBounds.height / 2;
 
     // IMAGE CENTER TO IMAGE CENTER
     checkXSnap(
-      otherCenterX - (x + width / 2),
+      otherCenterX - visibleCenterX,
       imageCenterVerticalGuide,
       otherCenterX,
     );
 
     checkYSnap(
-      otherCenterY - (y + height / 2),
+      otherCenterY - visibleCenterY,
       imageCenterHorizontalGuide,
       otherCenterY,
     );
 
     // LEFT EDGE TO LEFT EDGE
-    checkXSnap(otherLeft - x, leftGuide, otherLeft);
+    checkXSnap(otherLeft - visibleLeft, leftGuide, otherLeft);
 
     // RIGHT EDGE TO RIGHT EDGE
-    checkXSnap(otherRight - (x + width), rightGuide, otherRight);
+    checkXSnap(otherRight - visibleRight, rightGuide, otherRight);
 
     // TOP EDGE TO TOP EDGE
-    checkYSnap(otherTop - y, topGuide, otherTop);
+    checkYSnap(otherTop - visibleTop, topGuide, otherTop);
 
     // BOTTOM EDGE TO BOTTOM EDGE
-    checkYSnap(otherBottom - (y + height), bottomGuide, otherBottom);
+    checkYSnap(otherBottom - visibleBottom, bottomGuide, otherBottom);
   });
 
   // ========================================
@@ -5414,11 +6547,44 @@ function updateAlignmentGuides(x, y, width, height) {
 }
 
 // ========================================
+// GET TRANSFORMED TEXT BOUNDARIES
+// ========================================
+
+function getTransformedTextBounds(action) {
+  const bounds = getTextBounds(action);
+
+  const corners = [
+    mapTextPointToCanvas(action, bounds.x, bounds.y),
+
+    mapTextPointToCanvas(action, bounds.x + bounds.width, bounds.y),
+
+    mapTextPointToCanvas(action, bounds.x, bounds.y + bounds.height),
+
+    mapTextPointToCanvas(
+      action,
+      bounds.x + bounds.width,
+      bounds.y + bounds.height,
+    ),
+  ];
+
+  const left = Math.min(...corners.map((point) => point.x));
+  const right = Math.max(...corners.map((point) => point.x));
+  const top = Math.min(...corners.map((point) => point.y));
+  const bottom = Math.max(...corners.map((point) => point.y));
+
+  return {
+    x: left,
+    y: top,
+    width: right - left,
+    height: bottom - top,
+  };
+}
+
+// ========================================
 // TEXT MAGNETIC ALIGNMENT
 // ========================================
 
 function updateTextAlignmentGuides(action) {
-  // Clear previous guides before calculating new ones.
   if (!draggingText) {
     hideAlignmentGuides();
 
@@ -5430,17 +6596,21 @@ function updateTextAlignmentGuides(action) {
 
   hideAlignmentGuides();
 
-  const bounds = getTextBounds(action);
+  // Get actual visible boundaries after rotation and flipping.
+  const bounds = getTransformedTextBounds(action);
 
   const x = bounds.x;
   const y = bounds.y;
   const width = bounds.width;
   const height = bounds.height;
 
-  const snapDistance = 20;
+  const right = x + width;
+  const bottom = y + height;
 
-  let snappedX = x;
-  let snappedY = y;
+  const centerX = x + width / 2;
+  const centerY = y + height / 2;
+
+  const snapDistance = 20;
 
   const canvasCenterX = canvas.width / 2;
   const canvasCenterY = canvas.height / 2;
@@ -5464,7 +6634,11 @@ function updateTextAlignmentGuides(action) {
       bestXSnap === null ||
       Math.abs(difference) < Math.abs(bestXSnap.difference)
     ) {
-      bestXSnap = { difference, guide, position };
+      bestXSnap = {
+        difference,
+        guide,
+        position,
+      };
     }
   }
 
@@ -5475,80 +6649,119 @@ function updateTextAlignmentGuides(action) {
       bestYSnap === null ||
       Math.abs(difference) < Math.abs(bestYSnap.difference)
     ) {
-      bestYSnap = { difference, guide, position };
+      bestYSnap = {
+        difference,
+        guide,
+        position,
+      };
     }
   }
 
-  // Allow alignment when edges overlap or are close enough
-  // to meet at a corner.
+  // Check whether two objects overlap or are close.
   function rangesNear(start1, end1, start2, end2) {
     return start1 <= end2 + snapDistance && end1 >= start2 - snapDistance;
   }
 
-  // CANVAS CENTER
-  checkXSnap(canvasCenterX - (x + width / 2), verticalGuide, canvasCenterX);
+  // ========================================
+  // CANVAS CENTER ALIGNMENT
+  // ========================================
 
-  checkYSnap(canvasCenterY - (y + height / 2), horizontalGuide, canvasCenterY);
+  checkXSnap(canvasCenterX - centerX, verticalGuide, canvasCenterX);
 
+  checkYSnap(canvasCenterY - centerY, horizontalGuide, canvasCenterY);
+
+  // ========================================
   // CHECK OTHER OBJECTS
+  // ========================================
+
   function checkObject(left, top, objectWidth, objectHeight) {
-    const right = left + objectWidth;
-    const bottom = top + objectHeight;
+    const objectRight = left + objectWidth;
+    const objectBottom = top + objectHeight;
 
-    const centerX = left + objectWidth / 2;
-    const centerY = top + objectHeight / 2;
+    const objectCenterX = left + objectWidth / 2;
+    const objectCenterY = top + objectHeight / 2;
 
-    const horizontalNear = rangesNear(y, y + height, top, bottom);
+    const horizontalNear = rangesNear(y, bottom, top, objectBottom);
 
-    const verticalNear = rangesNear(x, x + width, left, right);
+    const verticalNear = rangesNear(x, right, left, objectRight);
 
     // X ALIGNMENT
     if (horizontalNear) {
-      // CENTER ALIGNMENT
-      checkXSnap(centerX - (x + width / 2), imageCenterVerticalGuide, centerX);
+      // Center alignment.
+      checkXSnap(
+        objectCenterX - centerX,
+        imageCenterVerticalGuide,
+        objectCenterX,
+      );
 
-      // LEFT EDGE ALIGNMENT
+      // Left edge alignment.
       checkXSnap(left - x, leftGuide, left);
 
-      // RIGHT EDGE ALIGNMENT
-      checkXSnap(right - (x + width), rightGuide, right);
+      // Right edge alignment.
+      checkXSnap(objectRight - right, rightGuide, objectRight);
 
-      // EDGE-TO-EDGE STICKING
-      checkXSnap(left - (x + width), leftGuide, left);
-      checkXSnap(right - x, rightGuide, right);
+      // Edge-to-edge sticking.
+      checkXSnap(left - right, leftGuide, left);
+
+      checkXSnap(objectRight - x, rightGuide, objectRight);
     }
 
     // Y ALIGNMENT
     if (verticalNear) {
-      // CENTER ALIGNMENT
+      // Center alignment.
       checkYSnap(
-        centerY - (y + height / 2),
+        objectCenterY - centerY,
         imageCenterHorizontalGuide,
-        centerY,
+        objectCenterY,
       );
 
-      // TOP EDGE ALIGNMENT
+      // Top edge alignment.
       checkYSnap(top - y, topGuide, top);
 
-      // BOTTOM EDGE ALIGNMENT
-      checkYSnap(bottom - (y + height), bottomGuide, bottom);
+      // Bottom edge alignment.
+      checkYSnap(objectBottom - bottom, bottomGuide, objectBottom);
 
-      // EDGE-TO-EDGE STICKING
-      checkYSnap(top - (y + height), topGuide, top);
-      checkYSnap(bottom - y, bottomGuide, bottom);
+      // Edge-to-edge sticking.
+      checkYSnap(top - bottom, topGuide, top);
+
+      checkYSnap(objectBottom - y, bottomGuide, objectBottom);
     }
   }
 
+  // ========================================
   // CHECK IMAGE LAYERS
+  // ========================================
+
   imageLayers.forEach((layer) => {
-    if (!layer.visible || layer.locked || layer.id === selectedImageLayerId) {
+    if (
+      !layer.visible ||
+      layer.locked ||
+      layer.id === selectedImageLayerId ||
+      !layer.image
+    ) {
       return;
     }
 
-    checkObject(layer.x, layer.y, layer.width, layer.height);
+    const otherBounds = getRotatedImageBounds(
+      layer.x,
+      layer.y,
+      layer.width,
+      layer.height,
+      layer.rotation || 0,
+    );
+
+    checkObject(
+      otherBounds.x,
+      otherBounds.y,
+      otherBounds.width,
+      otherBounds.height,
+    );
   });
 
+  // ========================================
   // CHECK OTHER TEXT LAYERS
+  // ========================================
+
   textLayers.forEach((layer) => {
     if (
       !layer.visible ||
@@ -5559,32 +6772,47 @@ function updateTextAlignmentGuides(action) {
       return;
     }
 
-    const other = getTextBounds(layer.action);
+    const otherBounds = getTransformedTextBounds(layer.action);
 
-    checkObject(other.x, other.y, other.width, other.height);
+    checkObject(
+      otherBounds.x,
+      otherBounds.y,
+      otherBounds.width,
+      otherBounds.height,
+    );
   });
 
+  // ========================================
   // APPLY X SNAP
+  // ========================================
+
+  let shiftX = 0;
+  let shiftY = 0;
+
   if (bestXSnap) {
-    snappedX += bestXSnap.difference;
+    shiftX = bestXSnap.difference;
 
     bestXSnap.guide.hidden = false;
 
     bestXSnap.guide.style.left = `${canvasLeft + bestXSnap.position * scaleX}px`;
   }
 
+  // ========================================
   // APPLY Y SNAP
+  // ========================================
+
   if (bestYSnap) {
-    snappedY += bestYSnap.difference;
+    shiftY = bestYSnap.difference;
 
     bestYSnap.guide.hidden = false;
 
     bestYSnap.guide.style.top = `${canvasTop + bestYSnap.position * scaleY}px`;
   }
 
+  // Return corrected text position, not bounding-box position.
   return {
-    x: snappedX,
-    y: snappedY,
+    x: action.x + shiftX,
+    y: action.y + shiftY,
   };
 }
 
@@ -5599,6 +6827,15 @@ canvas.addEventListener("pointerdown", (event) => {
   if (!canvasCreated || event.button !== 0) return;
 
   const position = getCanvasCoordinates(event);
+
+  // ========================================
+  // LASSO SELECTION
+  // ========================================
+
+  if (currentTool === "lasso") {
+    beginLassoSelection(position, event);
+    return;
+  }
 
   // ========================================
   // MARQUEE TOOL - START SELECTION
@@ -6142,7 +7379,7 @@ canvasArea.addEventListener("pointerdown", (event) => {
   // Ignore clicks inside the checkerboard area.
   if (event.target.closest("#canvasStage")) return;
 
-  // MARQUEE: Clear selection but keep image selected.
+  // Selection tools clear their active selection outside the canvas.
   if (currentTool === "marquee") {
     marqueeSelection = null;
     marqueeStartPoint = null;
@@ -6154,8 +7391,13 @@ canvasArea.addEventListener("pointerdown", (event) => {
     return;
   }
 
-  // Only MOVE TOOL deselects everything.
-  if (currentTool !== "move") return;
+  if (currentTool === "lasso") {
+    clearLassoSelection();
+    return;
+  }
+
+  // Move and Text tools clear their selection when clicking outside the canvas.
+  if (currentTool !== "move" && currentTool !== "text") return;
 
   // DESELECT IMAGE
   selectedImage = false;
@@ -6174,7 +7416,7 @@ canvasArea.addEventListener("pointerdown", (event) => {
   resetTextSettingsToDefaults();
 
   // UPDATE UI
-  updateToolSettingsVisibility("move");
+  updateToolSettingsVisibility(currentTool);
   updateLayersPanel();
   renderCanvas();
 });
@@ -6225,8 +7467,6 @@ function deleteImageLayer(layerId) {
     imageHeight = 0;
 
     selectedImage = false;
-
-    imageInfo.textContent = "No image imported yet.";
   }
 
   selectedTextAction = null;
@@ -6502,10 +7742,15 @@ document.addEventListener("keydown", (event) => {
   // MARQUEE SELECTION DELETE
   // ========================================
 
-  if (currentTool === "marquee") {
+  if (currentTool === "marquee" || currentTool === "lasso") {
     event.preventDefault();
 
-    if (marqueeSelectionComplete) {
+    const hasSelection =
+      currentTool === "lasso"
+        ? Boolean(lassoSelection?.complete)
+        : marqueeSelectionComplete;
+
+    if (hasSelection) {
       applyMarqueeDelete();
     }
 
@@ -6580,7 +7825,9 @@ document.addEventListener("keydown", (event) => {
 
     deleteSelectedText();
 
-    document.getElementById("textContent").value = "";
+    if (textContentInput) {
+      textContentInput.value = "";
+    }
   }
 });
 
@@ -6667,6 +7914,52 @@ canvas.addEventListener("pointermove", (event) => {
   if (!canvasCreated) return;
 
   const position = getCanvasCoordinates(event);
+
+  if (lassoDrawing && lassoSelection) {
+    const point =
+      lassoSelection.mode === "magnetic"
+        ? getLassoSnapPoint(position)
+        : clampLassoPoint(position);
+    const points = lassoSelection.points;
+    const lastPoint = points[points.length - 1];
+
+    if (Math.hypot(point.x - lastPoint.x, point.y - lastPoint.y) >= 2 / zoom) {
+      points.push(point);
+    }
+
+    renderCanvas();
+    return;
+  }
+
+  if (lassoAnchorDragging && lassoSelection) {
+    const anchor = lassoSelection.anchors[lassoActiveAnchorIndex];
+    if (!anchor) return;
+
+    const point = clampLassoPoint(position);
+    anchor.out = point;
+    anchor.in = {
+      x: anchor.x * 2 - point.x,
+      y: anchor.y * 2 - point.y,
+    };
+    anchor.manualHandles = true;
+    updateAutoBezierHandles();
+    lassoPreviewPoint = point;
+    renderCanvas();
+    return;
+  }
+
+  if (
+    currentTool === "lasso" &&
+    lassoSelection &&
+    !lassoSelection.complete
+  ) {
+    lassoPreviewPoint =
+      lassoSelection.mode === "magnetic"
+        ? getLassoSnapPoint(position)
+        : clampLassoPoint(position);
+    renderCanvas();
+    return;
+  }
 
   // ========================================
   // MARQUEE - UPDATE SELECTION
@@ -6913,6 +8206,31 @@ canvas.addEventListener("pointermove", (event) => {
 // ========================================
 
 function stopCanvasInteraction(event) {
+  if (lassoDrawing) {
+    lassoDrawing = false;
+
+    if (event?.type === "pointerup") {
+      if (lassoSelection?.mode === "magnetic") {
+        lassoPreviewPoint = null;
+        renderCanvas();
+      } else {
+        finishLassoSelection();
+      }
+    } else {
+      clearLassoSelection();
+    }
+
+    return;
+  }
+
+  if (lassoAnchorDragging) {
+    lassoAnchorDragging = false;
+    lassoActiveAnchorIndex = -1;
+    lassoPreviewPoint = null;
+    renderCanvas();
+    return;
+  }
+
   // ========================================
   // FINISH MARQUEE SELECTION
   // ========================================
@@ -7391,6 +8709,25 @@ function undoAction() {
     return;
   }
 
+  // ========================================
+  // IMAGE TRANSFORM UNDO
+  // ========================================
+
+  if (lastAction.type === "imageTransform") {
+    const layer = imageLayers.find((item) => item.id === lastAction.layerId);
+
+    if (layer) {
+      Object.assign(layer, lastAction.before);
+    }
+
+    redoStack.push(lastAction);
+
+    renderCanvas();
+    updateLayersPanel();
+
+    return;
+  }
+
   // CANVAS CROP UNDO
   if (lastAction.type === "canvasCrop") {
     restoreCanvasCropState(lastAction.before);
@@ -7604,6 +8941,27 @@ function redoAction() {
     return;
   }
 
+  // ========================================
+  // IMAGE TRANSFORM REDO
+  // ========================================
+
+  if (restoredAction.type === "imageTransform") {
+    const layer = imageLayers.find(
+      (item) => item.id === restoredAction.layerId,
+    );
+
+    if (layer) {
+      Object.assign(layer, restoredAction.after);
+    }
+
+    drawingActions.push(restoredAction);
+
+    renderCanvas();
+    updateLayersPanel();
+
+    return;
+  }
+
   // CANVAS CROP REDO
   if (restoredAction.type === "canvasCrop") {
     restoreCanvasCropState(restoredAction.after);
@@ -7696,6 +9054,173 @@ function redoAction() {
 document.getElementById("undoBtn").addEventListener("click", undoAction);
 
 document.getElementById("redoBtn").addEventListener("click", redoAction);
+
+// ========================================
+// APPLY IMAGE / TEXT TRANSFORM
+// ========================================
+
+function applyImageTransform(action) {
+  // ========================================
+  // TEXT LAYER TRANSFORM
+  // ========================================
+
+  const textLayer = textLayers.find((item) => item.id === selectedTextLayerId);
+
+  if (
+    !selectedImage &&
+    selectedTextAction &&
+    textLayer &&
+    textLayer.visible &&
+    !textLayer.locked
+  ) {
+    const before = copyTextProperties(textLayer.action);
+    const after = { ...before };
+
+    switch (action) {
+      case "rotateRight":
+        after.rotation = ((before.rotation || 0) + 90) % 360;
+        break;
+
+      case "rotateLeft":
+        after.rotation = ((before.rotation || 0) + 270) % 360;
+        break;
+
+      case "flipHorizontal":
+        after.flipX = !before.flipX;
+        break;
+
+      case "flipVertical":
+        after.flipY = !before.flipY;
+        break;
+
+      case "reset":
+        after.rotation = 0;
+        after.flipX = false;
+        after.flipY = false;
+        break;
+
+      default:
+        return;
+    }
+
+    if (
+      before.rotation === after.rotation &&
+      before.flipX === after.flipX &&
+      before.flipY === after.flipY
+    ) {
+      return;
+    }
+
+    Object.assign(textLayer.action, after);
+
+    // Save text-specific undo history.
+    textLayer.history.push({
+      type: "transform",
+      before,
+      after,
+    });
+
+    textLayer.redoHistory = [];
+
+    selectedTextAction = textLayer.action;
+
+    renderCanvas();
+    updateLayersPanel();
+
+    return;
+  }
+
+  // ========================================
+  // IMAGE LAYER TRANSFORM
+  // ========================================
+
+  const layer = imageLayers.find((item) => item.id === selectedImageLayerId);
+
+  if (!layer || !selectedImage || layer.locked) {
+    return;
+  }
+
+  const before = {
+    rotation: layer.rotation || 0,
+    flipX: layer.flipX || false,
+    flipY: layer.flipY || false,
+  };
+
+  const after = { ...before };
+
+  switch (action) {
+    case "rotateRight":
+      after.rotation = (before.rotation + 90) % 360;
+      break;
+
+    case "rotateLeft":
+      after.rotation = (before.rotation + 270) % 360;
+      break;
+
+    case "flipHorizontal":
+      after.flipX = !before.flipX;
+      break;
+
+    case "flipVertical":
+      after.flipY = !before.flipY;
+      break;
+
+    case "reset":
+      after.rotation = 0;
+      after.flipX = false;
+      after.flipY = false;
+      break;
+
+    default:
+      return;
+  }
+
+  if (
+    before.rotation === after.rotation &&
+    before.flipX === after.flipX &&
+    before.flipY === after.flipY
+  ) {
+    return;
+  }
+
+  Object.assign(layer, after);
+
+  drawingActions.push({
+    type: "imageTransform",
+    layerId: layer.id,
+    before,
+    after,
+  });
+
+  redoStack = [];
+
+  renderCanvas();
+  updateLayersPanel();
+}
+
+// ========================================
+// IMAGE TRANSFORM BUTTON EVENTS
+// ========================================
+
+document.getElementById("rotateLeftBtn")?.addEventListener("click", () => {
+  applyImageTransform("rotateLeft");
+});
+
+document.getElementById("rotateRightBtn")?.addEventListener("click", () => {
+  applyImageTransform("rotateRight");
+});
+
+document.getElementById("flipHorizontalBtn")?.addEventListener("click", () => {
+  applyImageTransform("flipHorizontal");
+});
+
+document.getElementById("flipVerticalBtn")?.addEventListener("click", () => {
+  applyImageTransform("flipVertical");
+});
+
+document.getElementById("resetTransformBtn")?.addEventListener("click", () => {
+  applyImageTransform("reset");
+});
 
 // ========================================
 // ZOOM SYSTEM
@@ -7882,6 +9407,7 @@ document.addEventListener("keydown", (event) => {
     t: "text",
     i: "picker",
     h: "hand",
+    l: "lasso",
     m: "marquee",
   };
 

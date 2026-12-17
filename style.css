@@ -129,41 +129,6 @@ button:disabled {
 }
 
 
-/* TEXT CONTENT INPUT */
-
-.tool-options-bar #textContent {
-    height: 34px;
-    min-height: 34px;
-    resize: none;
-
-    background: #211b27;
-    color: #eee5f2;
-
-    border: 1px solid #49394f;
-    border-radius: 5px;
-
-    padding: 8px 10px;
-
-    font-family: inherit;
-    font-size: 12px;
-    letter-spacing: 0.3px;
-
-    outline: none;
-    box-sizing: border-box;
-
-    transition: border-color 0.2s, box-shadow 0.2s;
-}
-
-.tool-options-bar #textContent::placeholder {
-    color: #897c91;
-}
-
-.tool-options-bar #textContent:focus {
-    border-color: #c59c61;
-    box-shadow: 0 0 0 2px rgba(197, 156, 97, 0.12);
-}
-
-
 .tool-options-empty {
     color: #827687;
     font-size: 11px;
@@ -202,6 +167,12 @@ button:disabled {
 /* Tool settings inside top bar */
 
 .tool-options-bar>div:not(.tool-options-empty) {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+}
+
+.tool-options-bar #textEditSettings {
     display: flex;
     align-items: center;
     gap: 14px;
@@ -841,8 +812,7 @@ button:disabled {
 
 /* TEXT STYLE CONTROLS */
 
-.text-style-controls,
-.text-align-controls {
+.text-style-controls {
     display: flex;
     gap: 8px;
 }
@@ -1542,4 +1512,222 @@ button:disabled {
 .marquee-tab i {
     font-weight: 900;
     -webkit-text-stroke: 0.6px currentColor;
+}
+
+.lasso-mode-tabs {
+    display: flex;
+    gap: 6px;
+}
+
+.lasso-mode-tab {
+    width: 36px;
+    height: 34px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid #39343f;
+    border-radius: 5px;
+    background: #201c26;
+    color: #c9c2d2;
+    cursor: pointer;
+    font-size: 16px;
+}
+
+.lasso-mode-tab:hover,
+.lasso-mode-tab.active {
+    border-color: #c69b55;
+    background: #57442b;
+    color: #ffffff;
+}
+
+.lasso-mode-hint {
+    color: #a89cad;
+    font-size: 11px;
+    white-space: nowrap;
+}
+
+
+
+/* ========================================
+   IMAGE TRANSFORM CONTROLS
+======================================== */
+
+.transform-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 12px;
+}
+
+.transform-button-row {
+    display: flex;
+    gap: 8px;
+}
+
+.transform-btn {
+    flex: 1;
+    min-width: 0;
+    min-height: 42px;
+    padding: 8px 5px;
+
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+
+    background: #1b1821;
+    border: 1px solid #39313f;
+    border-radius: 6px;
+
+    color: #c9c2d2;
+    cursor: pointer;
+    transition: 0.2s ease;
+}
+
+.transform-btn i {
+    font-size: 17px;
+}
+
+.transform-btn span {
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+    white-space: nowrap;
+}
+
+.transform-btn:hover {
+    background: #30253b;
+    border-color: #9470bd;
+    color: #ffffff;
+}
+
+.transform-reset-btn {
+    width: 100%;
+    min-height: 36px;
+
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+
+    background: #251b2c;
+    border: 1px solid #594064;
+    border-radius: 6px;
+
+    color: #cba7e8;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.7px;
+
+    cursor: pointer;
+    transition: 0.2s ease;
+}
+
+.transform-reset-btn:hover {
+    background: #493052;
+    border-color: #a77acb;
+    color: #ffffff;
+}
+
+/* ========================================
+   TOP TOOLBAR - IMAGE TRANSFORM
+======================================== */
+
+/* Shared settings containers */
+#imageSettings[style*="display: block"],
+#transformSettings[style*="display: block"] {
+    display: flex !important;
+    align-items: center;
+    gap: 12px;
+    flex-shrink: 0;
+}
+
+/* Remove Background button */
+#imageSettings .upload-panel-btn2 {
+    width: auto;
+    min-height: 34px;
+    padding: 8px 14px;
+
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+
+    white-space: nowrap;
+
+    border-radius: 6px;
+    font-size: 10px;
+}
+
+/* Transform heading */
+#transformSettings h3 {
+    margin: 0;
+    font-size: 10px;
+    white-space: nowrap;
+}
+
+/* Transform controls in one horizontal row */
+#transformSettings .transform-controls {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 7px;
+    margin: 0;
+}
+
+/* Button groups */
+#transformSettings .transform-button-row {
+    display: flex;
+    gap: 7px;
+}
+
+/* Individual transform buttons */
+#transformSettings .transform-btn {
+    min-width: auto;
+    min-height: 34px;
+    height: 34px;
+    padding: 6px 10px;
+
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+
+    white-space: nowrap;
+    border-radius: 5px;
+}
+
+/* Button icons */
+#transformSettings .transform-btn i {
+    font-size: 14px;
+}
+
+/* Button labels */
+#transformSettings .transform-btn span {
+    font-size: 9px;
+}
+
+/* Reset button */
+#transformSettings .transform-reset-btn {
+    width: auto;
+    min-height: 34px;
+    height: 34px;
+    padding: 6px 12px;
+
+    white-space: nowrap;
+    border-radius: 5px;
+    font-size: 9px;
+}
+
+/* Keep toolbar controls vertically centered */
+.tool-options-bar {
+    align-items: center;
+}
+
+/* Remove unnecessary separators */
+#transformSettings .property-divider {
+    display: none;
 }
