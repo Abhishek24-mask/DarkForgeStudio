@@ -51,6 +51,7 @@
                 Select a tool to view its settings.
             </div>
 
+
             <!-- MARQUEE SELECTION SETTINGS -->
             <div id="marqueeSettings" style="display: none;">
 
@@ -61,75 +62,45 @@
                 <div class="property-group">
                     <label>SELECTION TYPE</label>
 
-                    <select id="marqueeType">
-                        <option value="rectangle">Rectangle</option>
-                        <option value="ellipse">Ellipse</option>
-                    </select>
+                    <div class="marquee-type-tabs">
+
+                        <button class="marquee-tab active" data-type="rectangle" title="Rectangle Select">
+                            <i class="bi bi-square"></i>
+                        </button>
+
+                        <button class="marquee-tab" data-type="ellipse" title="Ellipse Select">
+                            <i class="bi bi-circle"></i>
+                        </button>
+
+                    </div>
                 </div>
 
             </div>
 
 
-            <!-- Marquee selection SETTINGS -->
+            <!-- CANVAS CROP SETTINGS -->
             <div id="cropSettings" style="display: none;">
 
                 <div class="property-divider"></div>
 
-                <h3><i class="bi bi-bounding-box"></i></h3>
+                <h3>
+                    <i class="bi bi-crop"></i>
+                </h3>
 
-                <!-- Marquee selection Mode -->
                 <div class="property-group">
-                    <label>MODE</label>
-                    <select id="cropMode">
-                        <option value="select">Select Crop</option>
-                        <option value="shape">Shape Crop</option>
-                        <option value="magnetic">Magnetic Crop</option>
+                    <select id="crop-constraint-preset">
+                        <option value="0:0">Free Crop</option>
+
+                        <optgroup label="Common Ratios">
+                            <option value="original">Original</option>
+                            <option value="1:1">1:1 (Square)</option>
+                            <option value="4:5">4:5 (Portrait)</option>
+                            <option value="3:2">3:2 (Photography)</option>
+                            <option value="4:3">4:3 (Standard)</option>
+                            <option value="16:9">16:9 (Widescreen)</option>
+                            <option value="9:16">9:16 (Story / Reels)</option>
+                        </optgroup>
                     </select>
-                </div>
-
-                <!-- Selection TARGET - COMMON FOR ALL MODES -->
-                <div class="property-group">
-                    <label>CROP TARGET</label>
-                    <select id="cropTarget">
-                        <option value="canvas">Canvas Crop</option>
-                        <option value="image">Image Crop</option>
-                    </select>
-                </div>
-
-                <!-- SELECT CROP OPTIONS -->
-                <div id="selectCropOptions">
-
-
-                </div>
-
-                <!-- SHAPE CROP OPTIONS -->
-                <div id="shapeCropOptions" style="display: none;">
-
-                    <div class="property-group">
-                        <label>SHAPE TYPE</label>
-
-                        <select id="cropShapeType">
-                            <option value="circle">Circle</option>
-                            <option value="ellipse">Ellipse</option>
-                            <option value="triangle">Triangle</option>
-                            <option value="star">Star</option>
-                            <option value="custom">Custom Shape</option>
-                        </select>
-                    </div>
-
-                </div>
-
-                <!-- MAGNETIC CROP OPTIONS -->
-                <div id="magneticCropOptions" style="display: none;">
-
-                    <div class="property-group">
-                        <label>EDGE SENSITIVITY</label>
-
-                        <input type="range" id="magneticSensitivity" min="1" max="100" value="50">
-
-                        <span id="magneticSensitivityValue">50</span>
-                    </div>
-
                 </div>
 
                 <div class="property-divider"></div>
@@ -148,6 +119,7 @@
                 </div>
 
             </div>
+
 
             <!-- NO IMAGE SELECTED MESSAGE -->
             <div id="cropImageMessage" style="display: none;">
@@ -314,25 +286,42 @@
                     <div class="tool-section">
                         <span class="section-label">TOOLS</span>
 
-                        <button class="tool active" id="moveTool" title="Move"><i class="bi bi-cursor"></i></button>
-                        <!-- MARQUEE SELECTION -->
-                        <button class="tool" id="marqueeTool" title="Marquee Select">
+                        <button class="tool active" id="moveTool" title="Move (V)">
+                            <i class="bi bi-cursor"></i>
+                        </button>
+
+                        <button class="tool" id="marqueeTool" title="Marquee Select (M)">
                             <i class="bi bi-bounding-box"></i>
                         </button>
 
-                        <!-- CROP TOOL -->
-                        <button class="tool" id="cropTool" title="Crop">
+                        <button class="tool" id="cropTool" title="Crop (C)">
                             <i class="bi bi-crop"></i>
                         </button>
 
-                        <button class="tool" id="brushTool" title="Brush"><i class="bi bi-brush"></i></button>
-                        <button class="tool" id="eraserTool" title="Eraser"><i class="bi bi-eraser"></i></button>
-                        <button class="tool" id="restoreBrushTool" title="Restore Brush"><i
-                                class="bi bi-arrow-counterclockwise"></i></button>
-                        <button class="tool" id="shapesTool" title="Shapes"><i class="bi bi-diamond"></i></button>
-                        <button class="tool" id="textTool" title="Text"><i class="bi bi-fonts"></i></button>
-                        <button class="tool" id="pickerTool" title="Color Picker">◉</button>
-                        <button class="tool" id="handTool" title="Hand">✥</button>
+                        <button class="tool" id="brushTool" title="Brush (B)">
+                            <i class="bi bi-brush"></i>
+                        </button>
+
+                        <button class="tool" id="eraserTool" title="Eraser (E)">
+                            <i class="bi bi-eraser"></i>
+                        </button>
+
+                        <button class="tool" id="restoreBrushTool" title="Restore Brush (R)">
+                            <i class="bi bi-arrow-counterclockwise"></i>
+                        </button>
+
+                        <button class="tool" id="shapesTool" title="Shapes (U)">
+                            <i class="bi bi-diamond"></i>
+                        </button>
+
+                        <button class="tool" id="textTool" title="Text (T)">
+                            <i class="bi bi-fonts"></i>
+                        </button>
+
+                        <button class="tool" id="pickerTool" title="Color Picker (I)">◉</button>
+
+                        <button class="tool" id="handTool" title="Hand (H)">✥</button>
+
                     </div>
 
                     <div class="toolbar-bottom">

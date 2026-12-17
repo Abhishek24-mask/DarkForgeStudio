@@ -1507,3 +1507,39 @@ button:disabled {
     right: 0;
     height: 1px;
 }
+
+
+/* MARQUEE TYPE TABS */
+
+.marquee-type-tabs {
+    display: flex;
+    gap: 8px;
+}
+
+.marquee-tab {
+    flex: 1;
+    height: 30px;
+    width: 38px;
+    background: #37313f;
+    border: 1px solid #37313f;
+    border-radius: 6px;
+    color: #aaa1b5;
+    font-size: 16px;
+    cursor: pointer;
+    transition: 0.2s ease;
+}
+
+.marquee-tab:hover {
+    background: #a77b40;
+    color: #fff;
+}
+
+.marquee-tab.active {
+    background: #a77b40;
+    color: #fff;
+}
+
+.marquee-tab i {
+    font-weight: 900;
+    -webkit-text-stroke: 0.6px currentColor;
+}

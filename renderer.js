@@ -65,20 +65,19 @@ const cropSettings = document.getElementById("cropSettings");
 
 // MARQUEE SETTINGS
 const marqueeSettings = document.getElementById("marqueeSettings");
-const marqueeTypeInput = document.getElementById("marqueeType");
+const marqueeTypeTabs = document.querySelectorAll(".marquee-tab");
 
-const cropModeInput = document.getElementById("cropMode");
-const cropTargetInput = document.getElementById("cropTarget");
-const cropShapeTypeInput = document.getElementById("cropShapeType");
+marqueeTypeTabs.forEach((tab) => {
+  tab.addEventListener("click", () => {
+    marqueeType = tab.dataset.type;
 
-const selectCropOptions = document.getElementById("selectCropOptions");
-const shapeCropOptions = document.getElementById("shapeCropOptions");
+    marqueeTypeTabs.forEach((item) => {
+      item.classList.remove("active");
+    });
 
-const magneticCropOptions = document.getElementById("magneticCropOptions");
-const magneticSensitivityInput = document.getElementById("magneticSensitivity");
-const magneticSensitivityValue = document.getElementById(
-  "magneticSensitivityValue",
-);
+    tab.classList.add("active");
+  });
+});
 
 const applyCropBtn = document.getElementById("applyCropBtn");
 const cancelCropBtn = document.getElementById("cancelCropBtn");
@@ -175,6 +174,11 @@ let cropSelecting = false;
 let cropStartPoint = null;
 let cropSelection = null;
 
+let cropMoving = false;
+let cropMoveStart = null;
+
+let lastSettingsTool = null;
+
 // ========================================
 // MARQUEE SELECTION STATE
 // ========================================
@@ -217,31 +221,6 @@ let cropResizeHandle = null;
 let cropResizeStart = null;
 
 let cropMinimumSize = 5;
-
-// ========================================
-// SHAPE CROP STATE
-// ========================================
-
-let shapeCropSelecting = false;
-let shapeCropSelection = null;
-let shapeCropStartPoint = null;
-let shapeCropCustomPoints = [];
-let shapeCropSelectionComplete = false;
-
-// ========================================
-// CANVAS SHAPE CROP MASK
-// ========================================
-
-let canvasShapeCropMaskCanvas = null;
-
-// ========================================
-// MAGNETIC CROP STATE
-// ========================================
-
-let magneticCropSelecting = false;
-let magneticCropSelection = [];
-let magneticCropSelectionComplete = false;
-let magneticCropLastPoint = null;
 
 // IMAGE SELECTION, MOVEMENT AND RESIZING
 
@@ -1163,6 +1142,45 @@ function resetTextSettingsToDefaults() {
 // ========================================
 
 function updateToolSettingsVisibility(tool) {
+  // ========================================
+  // RESET CROP WHEN ENTERING CROP TOOL
+  // ========================================
+
+  if (tool === "crop" && lastSettingsTool !== "crop") {
+    const cropRatioPreset = document.getElementById("crop-constraint-preset");
+
+    // Reset ratio to Free Crop.
+    if (cropRatioPreset) {
+      cropRatioPreset.value = "0:0";
+    }
+
+    // Create a full-canvas crop selection.
+    cropSelection = canvasCreated
+      ? {
+          x: 0,
+          y: 0,
+          width: canvas.width,
+          height: canvas.height,
+        }
+      : null;
+
+    cropSelectionComplete = Boolean(canvasCreated);
+    cropSelecting = false;
+    cropStartPoint = null;
+
+    // Reset resize and movement states.
+    cropResizeHandle = null;
+    cropResizeStart = null;
+    cropMoving = false;
+    cropMoveStart = null;
+
+    if (canvasCreated) {
+      renderCanvas();
+    }
+  }
+
+  lastSettingsTool = tool;
+
   // RESTORE BRUSH SETTINGS
   const showRestore = tool === "restore";
 
@@ -1191,14 +1209,20 @@ function updateToolSettingsVisibility(tool) {
     shapesSettings.style.display = showShapes ? "flex" : "none";
   }
 
-  // CROP SETTINGS
+  // ========================================
+  // CANVAS CROP SETTINGS
+  // ========================================
+
   const showCrop = tool === "crop";
 
+  if (cropSettings) {
+    cropSettings.style.display = showCrop ? "flex" : "none";
+  }
+
+  // Image selection is still required for Marquee.
   const selectedLayer = imageLayers.find(
     (layer) => layer.id === selectedImageLayerId,
   );
-
-  const hasAnyLayer = layerOrder.length > 0;
 
   const hasSelectedImportedImage = Boolean(
     selectedImage &&
@@ -1207,20 +1231,7 @@ function updateToolSettingsVisibility(tool) {
     !selectedLayer.isEmptyLayer,
   );
 
-  const showCropSettings =
-    showCrop && (!hasAnyLayer || hasSelectedImportedImage);
-
-  const showCropMessage = showCrop && hasAnyLayer && !hasSelectedImportedImage;
-
-  if (cropSettings) {
-    cropSettings.style.display = showCropSettings ? "flex" : "none";
-  }
-
   const cropImageMessage = document.getElementById("cropImageMessage");
-
-  if (cropImageMessage) {
-    cropImageMessage.style.display = showCropMessage ? "flex" : "none";
-  }
 
   // ========================================
   // MARQUEE SETTINGS
@@ -1235,10 +1246,8 @@ function updateToolSettingsVisibility(tool) {
   if (marqueeSettings) {
     marqueeSettings.style.display = showMarqueeSettings ? "flex" : "none";
   }
-
   if (cropImageMessage) {
-    cropImageMessage.style.display =
-      showCropMessage || showMarqueeMessage ? "flex" : "none";
+    cropImageMessage.style.display = showMarqueeMessage ? "flex" : "none";
   }
 
   // TEXT SETTINGS
@@ -1818,232 +1827,6 @@ function clampCropPoint(position) {
   };
 }
 
-// ========================================
-// MAGNETIC CROP - EDGE ANALYSIS
-// ========================================
-
-let magneticAnalysisCanvas = null;
-let magneticAnalysisCtx = null;
-
-// ========================================
-// PREPARE MAGNETIC EDGE ANALYSIS
-// ========================================
-
-function prepareMagneticAnalysis() {
-  magneticAnalysisCanvas = document.createElement("canvas");
-
-  magneticAnalysisCanvas.width = canvas.width;
-  magneticAnalysisCanvas.height = canvas.height;
-
-  magneticAnalysisCtx = magneticAnalysisCanvas.getContext("2d", {
-    willReadFrequently: true,
-  });
-
-  if (!magneticAnalysisCtx) {
-    return false;
-  }
-
-  magneticAnalysisCtx.clearRect(
-    0,
-    0,
-    magneticAnalysisCanvas.width,
-    magneticAnalysisCanvas.height,
-  );
-
-  const target = cropTargetInput?.value || "canvas";
-
-  // Analyse only the selected image layer.
-  if (target === "image") {
-    const layer = getSelectedImageLayer();
-
-    if (!layer || !layer.image) {
-      return false;
-    }
-
-    magneticAnalysisCtx.drawImage(
-      layer.image,
-      layer.x,
-      layer.y,
-      layer.width,
-      layer.height,
-    );
-
-    // Respect the existing image mask.
-    if (layer.shapeMaskCanvas) {
-      magneticAnalysisCtx.globalCompositeOperation = "destination-in";
-
-      magneticAnalysisCtx.drawImage(
-        layer.shapeMaskCanvas,
-        layer.x,
-        layer.y,
-        layer.width,
-        layer.height,
-      );
-
-      magneticAnalysisCtx.globalCompositeOperation = "source-over";
-    }
-  } else {
-    // Analyse the complete visible canvas.
-    magneticAnalysisCtx.drawImage(canvas, 0, 0);
-  }
-
-  return true;
-}
-
-// ========================================
-// FIND NEAREST IMAGE EDGE
-// ========================================
-
-function findMagneticEdge(position) {
-  if (!magneticAnalysisCtx) {
-    return clampCropPoint(position);
-  }
-
-  const sensitivity = Number(magneticSensitivityInput?.value || 50);
-
-  // Higher sensitivity searches a wider area.
-  const searchRadius = Math.round(4 + (sensitivity / 100) * 16);
-
-  const center = clampCropPoint(position);
-
-  const startX = Math.max(0, Math.floor(center.x - searchRadius));
-  const startY = Math.max(0, Math.floor(center.y - searchRadius));
-
-  const endX = Math.min(canvas.width, Math.ceil(center.x + searchRadius + 1));
-
-  const endY = Math.min(canvas.height, Math.ceil(center.y + searchRadius + 1));
-
-  const sampleWidth = endX - startX;
-  const sampleHeight = endY - startY;
-
-  if (sampleWidth < 3 || sampleHeight < 3) {
-    return center;
-  }
-
-  const imageData = magneticAnalysisCtx.getImageData(
-    startX,
-    startY,
-    sampleWidth,
-    sampleHeight,
-  );
-
-  const { data, width, height } = imageData;
-
-  if (width < 3 || height < 3 || !data || data.length === 0) {
-    return center;
-  }
-
-  // Convert pixels into grayscale values.
-  const gray = new Float32Array(width * height);
-
-  for (let i = 0; i < width * height; i++) {
-    const index = i * 4;
-
-    const alpha = data[index + 3] / 255;
-
-    gray[i] =
-      (data[index] * 0.299 +
-        data[index + 1] * 0.587 +
-        data[index + 2] * 0.114) *
-      alpha;
-  }
-
-  let bestPoint = center;
-  let strongestEdge = -Infinity;
-
-  // Sensitivity controls how strongly nearby edges are preferred.
-  const distancePenalty = 3 - (sensitivity / 100) * 2;
-
-  for (let y = 1; y < height - 1; y++) {
-    for (let x = 1; x < width - 1; x++) {
-      const index = y * width + x;
-
-      // Sobel edge detection.
-      const gx =
-        -gray[index - width - 1] +
-        gray[index - width + 1] -
-        2 * gray[index - 1] +
-        2 * gray[index + 1] -
-        gray[index + width - 1] +
-        gray[index + width + 1];
-
-      const gy =
-        -gray[index - width - 1] -
-        2 * gray[index - width] -
-        gray[index - width + 1] +
-        gray[index + width - 1] +
-        2 * gray[index + width] +
-        gray[index + width + 1];
-
-      const edgeStrength = Math.hypot(gx, gy);
-
-      const distance = Math.hypot(startX + x - center.x, startY + y - center.y);
-
-      const score = edgeStrength - distance * distancePenalty;
-
-      if (score > strongestEdge) {
-        strongestEdge = score;
-
-        bestPoint = {
-          x: startX + x,
-          y: startY + y,
-        };
-      }
-    }
-  }
-
-  return clampCropPoint(bestPoint);
-}
-
-// ========================================
-// SMOOTH MAGNETIC CROP POINT
-// ========================================
-
-function smoothMagneticCropPoint(previousPoint, newPoint) {
-  if (!previousPoint) {
-    return newPoint;
-  }
-
-  const smoothing = 0.35;
-
-  const smoothedPoint = {
-    x: previousPoint.x + (newPoint.x - previousPoint.x) * smoothing,
-    y: previousPoint.y + (newPoint.y - previousPoint.y) * smoothing,
-  };
-
-  // Avoid adding nearly identical points.
-  const distance = Math.hypot(
-    smoothedPoint.x - previousPoint.x,
-    smoothedPoint.y - previousPoint.y,
-  );
-
-  if (distance < 1.5) {
-    return previousPoint;
-  }
-
-  return smoothedPoint;
-}
-
-// ========================================
-// CHECK MAGNETIC SELECTION CLOSURE
-// ========================================
-
-function isMagneticSelectionClosed() {
-  if (magneticCropSelection.length < 3) {
-    return false;
-  }
-
-  const firstPoint = magneticCropSelection[0];
-  const lastPoint = magneticCropSelection[magneticCropSelection.length - 1];
-
-  const distance = Math.hypot(
-    lastPoint.x - firstPoint.x,
-    lastPoint.y - firstPoint.y,
-  );
-
-  return distance <= 25;
-}
-
 // Return normalized crop boundaries.
 function getCropBounds() {
   if (!cropSelection) return null;
@@ -2057,6 +1840,7 @@ function getCropBounds() {
 }
 
 // Detect the four crop selection handles.
+
 function getCropResizeHandle(position) {
   const bounds = getCropBounds();
 
@@ -2064,23 +1848,119 @@ function getCropResizeHandle(position) {
 
   const hitSize = 14 / zoom;
 
+  const centerX = bounds.x + bounds.width / 2;
+  const centerY = bounds.y + bounds.height / 2;
+  const right = bounds.x + bounds.width;
+  const bottom = bounds.y + bounds.height;
+
   const handles = {
     nw: { x: bounds.x, y: bounds.y },
-    ne: { x: bounds.x + bounds.width, y: bounds.y },
-    sw: { x: bounds.x, y: bounds.y + bounds.height },
-    se: { x: bounds.x + bounds.width, y: bounds.y + bounds.height },
+    n: { x: centerX, y: bounds.y },
+    ne: { x: right, y: bounds.y },
+    e: { x: right, y: centerY },
+    se: { x: right, y: bottom },
+    s: { x: centerX, y: bottom },
+    sw: { x: bounds.x, y: bottom },
+    w: { x: bounds.x, y: centerY },
   };
 
   for (const [name, point] of Object.entries(handles)) {
-    if (Math.hypot(position.x - point.x, position.y - point.y) <= hitSize) {
+    const distance = Math.hypot(position.x - point.x, position.y - point.y);
+
+    if (distance <= hitSize) {
       return name;
     }
   }
 
   return null;
 }
+// ========================================
+// CROP RESIZE AND MOVE CURSOR
+// ========================================
+
+canvas.addEventListener("pointermove", (event) => {
+  if (currentTool !== "crop" || !cropSelectionComplete) {
+    return;
+  }
+
+  const position = getCanvasCoordinates(event);
+
+  // ========================================
+  // MOVE EXISTING CROP SELECTION
+  // ========================================
+
+  if (cropMoving && cropMoveStart) {
+    const { bounds, startX, startY } = cropMoveStart;
+
+    const deltaX = position.x - startX;
+    const deltaY = position.y - startY;
+
+    const maxX = Math.max(0, canvas.width - bounds.width);
+    const maxY = Math.max(0, canvas.height - bounds.height);
+
+    const newX = Math.max(0, Math.min(bounds.x + deltaX, maxX));
+
+    const newY = Math.max(0, Math.min(bounds.y + deltaY, maxY));
+
+    cropSelection = {
+      x: newX,
+      y: newY,
+      width: bounds.width,
+      height: bounds.height,
+    };
+
+    canvas.style.cursor = "move";
+
+    renderCanvas();
+    return;
+  }
+
+  // ========================================
+  // RESIZE CURSOR
+  // ========================================
+
+  const handle = getCropResizeHandle(position);
+
+  const cursors = {
+    nw: "nwse-resize",
+    se: "nwse-resize",
+    ne: "nesw-resize",
+    sw: "nesw-resize",
+    n: "ns-resize",
+    s: "ns-resize",
+    e: "ew-resize",
+    w: "ew-resize",
+  };
+
+  if (handle) {
+    canvas.style.cursor = cursors[handle];
+    return;
+  }
+
+  // ========================================
+  // MOVE CURSOR INSIDE SELECTION
+  // ========================================
+
+  const bounds = getCropBounds();
+
+  const insideSelection =
+    position.x >= bounds.x &&
+    position.x <= bounds.x + bounds.width &&
+    position.y >= bounds.y &&
+    position.y <= bounds.y + bounds.height;
+
+  canvas.style.cursor = insideSelection ? "move" : "default";
+});
+
+// Reset cursor when leaving the canvas.
+canvas.addEventListener("pointerleave", () => {
+  if (!cropResizeHandle) {
+    canvas.style.cursor = "";
+  }
+});
 
 // Draw the crop selection overlay.
+
 function drawCropSelection() {
   if (
     currentTool !== "crop" ||
@@ -2096,471 +1976,96 @@ function drawCropSelection() {
 
   const { x, y, width, height } = bounds;
 
-  ctx.save();
-
-  // Darken everything outside the crop selection.
-  ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
-
-  ctx.fillRect(0, 0, canvas.width, y);
-
-  ctx.fillRect(0, y + height, canvas.width, canvas.height - (y + height));
-
-  ctx.fillRect(0, y, x, height);
-
-  ctx.fillRect(x + width, y, canvas.width - (x + width), height);
-
-  // Crop border.
-  ctx.strokeStyle = "#ffffff";
-  ctx.lineWidth = 1.5 / zoom;
-  ctx.setLineDash([7 / zoom, 4 / zoom]);
-
-  ctx.strokeRect(x, y, width, height);
-
-  ctx.setLineDash([]);
-
-  // Corner handles.
-  const handleSize = 10 / zoom;
-
-  const handles = [
-    [x, y],
-    [x + width, y],
-    [x, y + height],
-    [x + width, y + height],
-  ];
-
-  handles.forEach(([handleX, handleY]) => {
-    ctx.fillStyle = "#ffffff";
-    ctx.strokeStyle = "#c69b55";
-    ctx.lineWidth = 1.5 / zoom;
-
-    ctx.fillRect(
-      handleX - handleSize / 2,
-      handleY - handleSize / 2,
-      handleSize,
-      handleSize,
-    );
-
-    ctx.strokeRect(
-      handleX - handleSize / 2,
-      handleY - handleSize / 2,
-      handleSize,
-      handleSize,
-    );
-  });
-
-  ctx.restore();
-}
-
-// ========================================
-// SHAPE CROP - CREATE SHAPE PATH
-// ========================================
-
-function traceShapeCropPath(context, bounds, shapeType, customPoints = []) {
-  if (!context || !bounds) return false;
-
-  const { x, y, width, height } = bounds;
-
-  if (width <= 0 || height <= 0) return false;
+  const right = x + width;
+  const bottom = y + height;
 
   const centerX = x + width / 2;
   const centerY = y + height / 2;
 
-  context.beginPath();
+  ctx.save();
 
-  // CIRCLE
-  if (shapeType === "circle") {
-    const radius = Math.min(width, height) / 2;
+  // Darken everything outside the crop area.
+  ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
 
-    context.arc(centerX, centerY, radius, 0, Math.PI * 2);
-  }
+  ctx.fillRect(0, 0, canvas.width, y);
+  ctx.fillRect(0, bottom, canvas.width, canvas.height - bottom);
+  ctx.fillRect(0, y, x, height);
+  ctx.fillRect(right, y, canvas.width - right, height);
 
-  // ELLIPSE
-  else if (shapeType === "ellipse") {
-    context.ellipse(centerX, centerY, width / 2, height / 2, 0, 0, Math.PI * 2);
-  }
+  // Solid white crop boundary.
+  ctx.setLineDash([]);
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 2 / zoom;
 
-  // TRIANGLE
-  else if (shapeType === "triangle") {
-    context.moveTo(centerX, y);
-    context.lineTo(x + width, y + height);
-    context.lineTo(x, y + height);
-    context.closePath();
-  }
+  ctx.strokeRect(x, y, width, height);
 
-  // STAR
-  else if (shapeType === "star") {
-    const outerRadius = Math.min(width, height) / 2;
-    const innerRadius = outerRadius * 0.42;
+  // Handle dimensions.
+  const cornerSize = 10 / zoom;
+  const edgeWidth = 24 / zoom;
+  const edgeHeight = 6 / zoom;
 
-    for (let i = 0; i < 10; i++) {
-      const angle = -Math.PI / 2 + (i * Math.PI) / 5;
+  const handles = [
+    // Four corners.
+    { x, y, width: cornerSize, height: cornerSize },
+    { x: right, y, width: cornerSize, height: cornerSize },
+    { x, y: bottom, width: cornerSize, height: cornerSize },
+    { x: right, y: bottom, width: cornerSize, height: cornerSize },
 
-      const radius = i % 2 === 0 ? outerRadius : innerRadius;
-
-      const pointX = centerX + Math.cos(angle) * radius;
-      const pointY = centerY + Math.sin(angle) * radius;
-
-      if (i === 0) {
-        context.moveTo(pointX, pointY);
-      } else {
-        context.lineTo(pointX, pointY);
-      }
-    }
-
-    context.closePath();
-  }
-
-  // CUSTOM FREEHAND SHAPE
-  else if (shapeType === "custom") {
-    if (customPoints.length < 3) return false;
-
-    context.moveTo(customPoints[0].x, customPoints[0].y);
-
-    for (let i = 1; i < customPoints.length; i++) {
-      context.lineTo(customPoints[i].x, customPoints[i].y);
-    }
-
-    context.closePath();
-  } else {
-    return false;
-  }
-
-  return true;
-}
-
-// ========================================
-// CREATE CANVAS SHAPE CROP MASK
-// ========================================
-
-function createCanvasShapeCropMask(bounds, shapeType, customPoints = []) {
-  if (!bounds || bounds.width <= 0 || bounds.height <= 0) {
-    return null;
-  }
-
-  const maskCanvas = document.createElement("canvas");
-
-  maskCanvas.width = Math.max(1, Math.ceil(bounds.width));
-  maskCanvas.height = Math.max(1, Math.ceil(bounds.height));
-
-  const maskCtx = maskCanvas.getContext("2d");
-
-  if (!maskCtx) {
-    return null;
-  }
-
-  maskCtx.clearRect(0, 0, maskCanvas.width, maskCanvas.height);
-
-  maskCtx.save();
-
-  // Convert original canvas coordinates
-  // into cropped mask coordinates.
-  maskCtx.translate(-bounds.x, -bounds.y);
-
-  const validPath = traceShapeCropPath(
-    maskCtx,
-    bounds,
-    shapeType,
-    customPoints,
-  );
-
-  if (validPath) {
-    maskCtx.fillStyle = "#ffffff";
-    maskCtx.fill();
-  }
-
-  maskCtx.restore();
-
-  return validPath ? maskCanvas : null;
-}
-
-// ========================================
-// MAGNETIC CROP - GET SELECTION BOUNDS
-// ========================================
-
-function getMagneticCropBounds() {
-  if (!magneticCropSelectionComplete || magneticCropSelection.length < 3) {
-    return null;
-  }
-
-  const xs = magneticCropSelection.map((point) => point.x);
-  const ys = magneticCropSelection.map((point) => point.y);
-
-  const left = Math.min(...xs);
-  const top = Math.min(...ys);
-  const right = Math.max(...xs);
-  const bottom = Math.max(...ys);
-
-  return {
-    x: left,
-    y: top,
-    width: right - left,
-    height: bottom - top,
-  };
-}
-
-// ========================================
-// APPLY IMAGE MAGNETIC CROP
-// ========================================
-
-function applyImageMagneticCrop() {
-  const layer = getSelectedImageLayer();
-  const bounds = getMagneticCropBounds();
-
-  if (!layer || !layer.image || !bounds) {
-    alert("Please select an image and create a magnetic selection first.");
-    return;
-  }
-
-  if (bounds.width < cropMinimumSize || bounds.height < cropMinimumSize) {
-    alert("The magnetic selection is too small.");
-    return;
-  }
-
-  // Find overlap between selection and image.
-  const left = Math.max(bounds.x, layer.x);
-  const top = Math.max(bounds.y, layer.y);
-  const right = Math.min(bounds.x + bounds.width, layer.x + layer.width);
-  const bottom = Math.min(bounds.y + bounds.height, layer.y + layer.height);
-
-  const visibleWidth = right - left;
-  const visibleHeight = bottom - top;
-
-  if (visibleWidth < cropMinimumSize || visibleHeight < cropMinimumSize) {
-    alert("The magnetic selection does not overlap the selected image.");
-    return;
-  }
-
-  const scaleX = (layer.image.naturalWidth || layer.image.width) / layer.width;
-  const scaleY =
-    (layer.image.naturalHeight || layer.image.height) / layer.height;
-
-  const sourceX = (left - layer.x) * scaleX;
-  const sourceY = (top - layer.y) * scaleY;
-  const sourceWidth = visibleWidth * scaleX;
-  const sourceHeight = visibleHeight * scaleY;
-
-  const croppedImage = createCroppedCanvas(
-    layer.image,
-    sourceX,
-    sourceY,
-    sourceWidth,
-    sourceHeight,
-  );
-
-  if (!croppedImage) {
-    alert("Unable to crop this image.");
-    return;
-  }
-
-  const cropX = croppedImage.x;
-  const cropY = croppedImage.y;
-  const cropWidth = croppedImage.width;
-  const cropHeight = croppedImage.height;
-
-  // Convert magnetic points into cropped image coordinates.
-  const maskPoints = magneticCropSelection.map((point) => ({
-    x: (point.x - layer.x) * scaleX - cropX,
-    y: (point.y - layer.y) * scaleY - cropY,
-  }));
-
-  // Create magnetic mask.
-  const newShapeMask = createCanvasShapeCropMask(
+    // Top and bottom.
     {
-      x: 0,
-      y: 0,
-      width: cropWidth,
-      height: cropHeight,
+      x: centerX,
+      y,
+      width: edgeWidth,
+      height: edgeHeight,
     },
-    "custom",
-    maskPoints,
-  );
+    {
+      x: centerX,
+      y: bottom,
+      width: edgeWidth,
+      height: edgeHeight,
+    },
 
-  if (!newShapeMask) {
-    alert("Unable to create the magnetic crop mask.");
-    return;
-  }
+    // Left and right.
+    {
+      x,
+      y: centerY,
+      width: edgeHeight,
+      height: edgeWidth,
+    },
+    {
+      x: right,
+      y: centerY,
+      width: edgeHeight,
+      height: edgeWidth,
+    },
+  ];
 
-  // Save previous image state.
-  const before = captureImageCropState(layer);
+  handles.forEach((handle) => {
+    ctx.fillStyle = "#ffffff";
+    ctx.strokeStyle = "#555555";
+    ctx.lineWidth = 1 / zoom;
 
-  // Preserve previous shape mask.
-  if (layer.shapeMaskCanvas) {
-    const previousMask = createCanvasCropCopy(
-      layer.shapeMaskCanvas,
-      cropX,
-      cropY,
-      cropWidth,
-      cropHeight,
+    ctx.fillRect(
+      handle.x - handle.width / 2,
+      handle.y - handle.height / 2,
+      handle.width,
+      handle.height,
     );
 
-    if (!previousMask) {
-      alert("Unable to preserve the previous image mask.");
-      return;
-    }
-
-    const maskCtx = newShapeMask.getContext("2d");
-    maskCtx.globalCompositeOperation = "destination-in";
-    maskCtx.drawImage(previousMask, 0, 0);
-    maskCtx.globalCompositeOperation = "source-over";
-  }
-
-  // Crop original image.
-  const croppedOriginal = layer.originalImage
-    ? createCroppedCanvas(
-        layer.originalImage,
-        cropX,
-        cropY,
-        cropWidth,
-        cropHeight,
-      )
-    : null;
-
-  // Crop Restore Brush mask.
-  const croppedRestoreMask = layer.restoreMaskCanvas
-    ? createCroppedCanvas(
-        layer.restoreMaskCanvas,
-        cropX,
-        cropY,
-        cropWidth,
-        cropHeight,
-      )
-    : null;
-
-  layer.image = croppedImage.canvas;
-  layer.originalImage = croppedOriginal ? croppedOriginal.canvas : null;
-
-  if (croppedRestoreMask) {
-    layer.restoreMaskCanvas = croppedRestoreMask.canvas;
-    layer.restoreMaskCtx = croppedRestoreMask.canvas.getContext("2d");
-  }
-
-  layer.shapeMaskCanvas = newShapeMask;
-
-  // Recreate Restore Brush output canvas.
-  layer.restoreLayerCanvas = document.createElement("canvas");
-  layer.restoreLayerCanvas.width = cropWidth;
-  layer.restoreLayerCanvas.height = cropHeight;
-  layer.restoreLayerCtx = layer.restoreLayerCanvas.getContext("2d");
-
-  // Update image position and dimensions.
-  layer.x = left;
-  layer.y = top;
-  layer.width = visibleWidth;
-  layer.height = visibleHeight;
-
-  // Preserve Restore Brush history.
-  const restoreHistory = drawingActions
-    .filter(
-      (action) =>
-        action.type === "restoreStroke" && action.layerId === layer.id,
-    )
-    .map((action) => ({
-      action,
-      points: action.points.map((point) => ({ ...point })),
-    }));
-
-  restoreHistory.forEach(({ action }) => {
-    action.points = action.points.map((point) => ({
-      x: point.x - cropX,
-      y: point.y - cropY,
-    }));
+    ctx.strokeRect(
+      handle.x - handle.width / 2,
+      handle.y - handle.height / 2,
+      handle.width,
+      handle.height,
+    );
   });
-
-  const after = captureImageCropState(layer);
-
-  // Add Undo/Redo history.
-  drawingActions.push({
-    type: "imageCrop",
-    layerId: layer.id,
-    before,
-    after,
-    restoreHistory,
-    restoreHistoryAfter: restoreHistory.map(({ action }) => ({
-      action,
-      points: action.points.map((point) => ({ ...point })),
-    })),
-  });
-
-  redoStack = [];
-
-  selectImageLayer(layer);
-
-  cancelCropSelection();
-
-  renderCanvas();
-}
-
-// ========================================
-// SHAPE CROP - DRAW LIVE PREVIEW
-// ========================================
-
-function drawShapeCropSelection() {
-  if (!shapeCropSelection) return;
-
-  const shapeType = cropShapeTypeInput?.value || "circle";
-
-  ctx.save();
-
-  const hasPath = traceShapeCropPath(
-    ctx,
-    shapeCropSelection,
-    shapeType,
-    shapeCropCustomPoints,
-  );
-
-  if (hasPath) {
-    ctx.fillStyle = "rgba(60, 180, 120, 0.12)";
-    ctx.fill();
-
-    ctx.strokeStyle = "#4caf80";
-    ctx.lineWidth = 2 / zoom;
-    ctx.setLineDash([8 / zoom, 5 / zoom]);
-    ctx.stroke();
-  }
 
   ctx.restore();
 }
 
 // ========================================
-// DRAW MAGNETIC CROP SELECTION
+// Start resizing an existing crop selection
 // ========================================
-
-function drawMagneticCropSelection() {
-  if (magneticCropSelection.length < 2) return;
-
-  ctx.save();
-
-  ctx.beginPath();
-
-  ctx.moveTo(magneticCropSelection[0].x, magneticCropSelection[0].y);
-
-  for (let i = 1; i < magneticCropSelection.length; i++) {
-    ctx.lineTo(magneticCropSelection[i].x, magneticCropSelection[i].y);
-  }
-
-  if (magneticCropSelectionComplete && magneticCropSelection.length >= 3) {
-    ctx.closePath();
-
-    ctx.fillStyle = "rgba(0, 213, 255, 0.10)";
-    ctx.fill();
-  }
-
-  // Outer dark outline for contrast.
-  ctx.strokeStyle = "#071B2A";
-  ctx.lineWidth = 4;
-  ctx.setLineDash([]);
-  ctx.stroke();
-
-  // Inner bright magnetic selection line.
-  ctx.strokeStyle = "#00D5FF";
-  ctx.lineWidth = 2;
-  ctx.setLineDash([7, 4]);
-  ctx.stroke();
-
-  ctx.restore();
-}
-
-// Start resizing an existing crop selection.
 function startCropResize(handle) {
   const bounds = getCropBounds();
 
@@ -2568,35 +2073,210 @@ function startCropResize(handle) {
 
   cropResizeHandle = handle;
 
-  // Keep the opposite corner fixed.
-  const anchors = {
-    nw: { x: bounds.x + bounds.width, y: bounds.y + bounds.height },
-    ne: { x: bounds.x, y: bounds.y + bounds.height },
-    sw: { x: bounds.x + bounds.width, y: bounds.y },
-    se: { x: bounds.x, y: bounds.y },
-  };
-
   cropResizeStart = {
-    anchor: anchors[handle],
     handle,
+    bounds: { ...bounds },
   };
 }
 
-// Update crop selection while dragging a corner.
+// ========================================
+// GET SELECTED CROP ASPECT RATIO
+// ========================================
+
+function getCropAspectRatio() {
+  const preset =
+    document.getElementById("crop-constraint-preset")?.value || "0:0";
+
+  if (preset === "0:0") return null;
+
+  if (preset === "original") {
+    return canvas.width / canvas.height;
+  }
+
+  const [width, height] = preset.split(":").map(Number);
+
+  if (!width || !height) return null;
+
+  return width / height;
+}
+
+// ========================================
+// AUTO CREATE CENTERED CROP SELECTION
+// ========================================
+
+document
+  .getElementById("crop-constraint-preset")
+  ?.addEventListener("change", () => {
+    if (!canvasCreated) return;
+
+    const ratio = getCropAspectRatio();
+
+    // Free Crop: keep the current selection.
+    if (!ratio) return;
+
+    let width;
+    let height;
+
+    // Fit the selected ratio inside the canvas.
+    if (canvas.width / canvas.height > ratio) {
+      height = canvas.height;
+      width = height * ratio;
+    } else {
+      width = canvas.width;
+      height = width / ratio;
+    }
+
+    // Center the crop selection.
+    cropSelection = {
+      x: (canvas.width - width) / 2,
+      y: (canvas.height - height) / 2,
+      width,
+      height,
+    };
+
+    cropSelectionComplete = true;
+    cropSelecting = false;
+    cropStartPoint = null;
+
+    cropResizeHandle = null;
+    cropResizeStart = null;
+
+    renderCanvas();
+  });
+
+// ========================================
+// UPDATE CROP RESIZING
+// ========================================
+
 function updateCropResize(position) {
   if (!cropResizeStart) return;
 
   const point = clampCropPoint(position);
-  const anchor = cropResizeStart.anchor;
+  const { handle, bounds } = cropResizeStart;
 
-  const left = Math.min(anchor.x, point.x);
-  const top = Math.min(anchor.y, point.y);
+  const ratio = getCropAspectRatio();
 
-  const width = Math.abs(point.x - anchor.x);
-  const height = Math.abs(point.y - anchor.y);
+  let left = bounds.x;
+  let top = bounds.y;
+  let right = bounds.x + bounds.width;
+  let bottom = bounds.y + bounds.height;
 
-  if (width < cropMinimumSize || height < cropMinimumSize) {
+  // FREE CROP
+  if (!ratio) {
+    if (handle.includes("w")) {
+      left = Math.min(point.x, right - cropMinimumSize);
+    }
+
+    if (handle.includes("e")) {
+      right = Math.max(point.x, left + cropMinimumSize);
+    }
+
+    if (handle.includes("n")) {
+      top = Math.min(point.y, bottom - cropMinimumSize);
+    }
+
+    if (handle.includes("s")) {
+      bottom = Math.max(point.y, top + cropMinimumSize);
+    }
+
+    cropSelection = {
+      x: left,
+      y: top,
+      width: right - left,
+      height: bottom - top,
+    };
+
+    renderCanvas();
     return;
+  }
+
+  const isWest = handle.includes("w");
+  const isEast = handle.includes("e");
+  const isNorth = handle.includes("n");
+  const isSouth = handle.includes("s");
+
+  const isCorner = (isWest || isEast) && (isNorth || isSouth);
+
+  let width;
+  let height;
+
+  // CORNER HANDLES
+  if (isCorner) {
+    const anchorX = isWest ? right : left;
+    const anchorY = isNorth ? bottom : top;
+
+    const availableWidth = isWest ? anchorX : canvas.width - anchorX;
+
+    const availableHeight = isNorth ? anchorY : canvas.height - anchorY;
+
+    const requestedWidth = Math.max(
+      Math.abs(point.x - anchorX),
+      Math.abs(point.y - anchorY) * ratio,
+    );
+
+    const maxWidth = Math.min(availableWidth, availableHeight * ratio);
+
+    const minWidth = Math.min(
+      maxWidth,
+      Math.max(cropMinimumSize, cropMinimumSize * ratio),
+    );
+
+    width = Math.max(minWidth, Math.min(requestedWidth, maxWidth));
+    height = width / ratio;
+
+    left = isWest ? anchorX - width : anchorX;
+    top = isNorth ? anchorY - height : anchorY;
+  }
+
+  // LEFT AND RIGHT HANDLES
+  else if (isWest || isEast) {
+    const anchorX = isWest ? right : left;
+    const centerY = (top + bottom) / 2;
+
+    const availableWidth = isWest ? anchorX : canvas.width - anchorX;
+
+    const availableHeight = Math.min(centerY, canvas.height - centerY) * 2;
+
+    const maxWidth = Math.min(availableWidth, availableHeight * ratio);
+
+    const minWidth = Math.min(
+      maxWidth,
+      Math.max(cropMinimumSize, cropMinimumSize * ratio),
+    );
+
+    width = Math.max(minWidth, Math.min(Math.abs(point.x - anchorX), maxWidth));
+
+    height = width / ratio;
+
+    left = isWest ? anchorX - width : anchorX;
+    top = centerY - height / 2;
+  }
+
+  // TOP AND BOTTOM HANDLES
+  else if (isNorth || isSouth) {
+    const anchorY = isNorth ? bottom : top;
+    const centerX = (left + right) / 2;
+
+    const availableHeight = isNorth ? anchorY : canvas.height - anchorY;
+
+    const availableWidth = Math.min(centerX, canvas.width - centerX) * 2;
+
+    const maxHeight = Math.min(availableHeight, availableWidth / ratio);
+
+    const minHeight = Math.min(
+      maxHeight,
+      Math.max(cropMinimumSize, cropMinimumSize / ratio),
+    );
+
+    height = Math.max(
+      minHeight,
+      Math.min(Math.abs(point.y - anchorY), maxHeight),
+    );
+
+    width = height * ratio;
+
+    left = centerX - width / 2;
+    top = isNorth ? anchorY - height : anchorY;
   }
 
   cropSelection = {
@@ -2614,29 +2294,15 @@ function updateCropResize(position) {
 // ========================================
 
 function cancelCropSelection() {
-  // Clear magnetic crop state.
-  magneticCropSelecting = false;
-  magneticCropSelection = [];
-  magneticCropSelectionComplete = false;
-  magneticCropLastPoint = null;
-
-  magneticAnalysisCanvas = null;
-  magneticAnalysisCtx = null;
-
-  // Clear rectangular crop state.
+  // Clear rectangular canvas crop selection.
   cropSelection = null;
   cropSelecting = false;
   cropSelectionComplete = false;
   cropStartPoint = null;
+
+  // Clear crop resizing state.
   cropResizeHandle = null;
   cropResizeStart = null;
-
-  // Clear shape crop state.
-  shapeCropSelection = null;
-  shapeCropSelecting = false;
-  shapeCropStartPoint = null;
-  shapeCropCustomPoints = [];
-  shapeCropSelectionComplete = false;
 
   renderCanvas();
 }
@@ -2870,505 +2536,6 @@ function applyMarqueeDelete() {
 }
 
 // ========================================
-// IMAGE CROP HELPERS
-// ========================================
-
-function createCroppedCanvas(source, sx, sy, sw, sh) {
-  if (!source) return null;
-
-  const sourceWidth = source.naturalWidth || source.width;
-  const sourceHeight = source.naturalHeight || source.height;
-
-  if (!sourceWidth || !sourceHeight) return null;
-
-  const left = Math.max(0, Math.floor(sx));
-  const top = Math.max(0, Math.floor(sy));
-  const right = Math.min(sourceWidth, Math.ceil(sx + sw));
-  const bottom = Math.min(sourceHeight, Math.ceil(sy + sh));
-
-  const cropWidth = right - left;
-  const cropHeight = bottom - top;
-
-  if (cropWidth <= 0 || cropHeight <= 0) return null;
-
-  const result = document.createElement("canvas");
-  result.width = cropWidth;
-  result.height = cropHeight;
-
-  const resultCtx = result.getContext("2d");
-
-  resultCtx.drawImage(
-    source,
-    left,
-    top,
-    cropWidth,
-    cropHeight,
-    0,
-    0,
-    cropWidth,
-    cropHeight,
-  );
-
-  return {
-    canvas: result,
-    x: left,
-    y: top,
-    width: cropWidth,
-    height: cropHeight,
-  };
-}
-
-// ========================================
-// CAPTURE IMAGE CROP STATE
-// ========================================
-
-function captureImageCropState(layer) {
-  return {
-    image: layer.image,
-    originalImage: layer.originalImage,
-
-    x: layer.x,
-    y: layer.y,
-    width: layer.width,
-    height: layer.height,
-
-    restoreMaskCanvas: layer.restoreMaskCanvas,
-    restoreMaskCtx: layer.restoreMaskCtx,
-
-    restoreLayerCanvas: layer.restoreLayerCanvas,
-    restoreLayerCtx: layer.restoreLayerCtx,
-
-    backgroundRemoved: layer.backgroundRemoved,
-
-    // Preserve the image shape crop mask.
-    shapeMaskCanvas: layer.shapeMaskCanvas
-      ? createCanvasCropCopy(
-          layer.shapeMaskCanvas,
-          0,
-          0,
-          layer.shapeMaskCanvas.width,
-          layer.shapeMaskCanvas.height,
-        )
-      : null,
-  };
-}
-
-// ========================================
-// RESTORE IMAGE CROP STATE
-// ========================================
-
-function restoreImageCropState(layer, state) {
-  Object.assign(layer, state);
-
-  // Restore an independent copy of the shape mask.
-  layer.shapeMaskCanvas = state.shapeMaskCanvas
-    ? createCanvasCropCopy(
-        state.shapeMaskCanvas,
-        0,
-        0,
-        state.shapeMaskCanvas.width,
-        state.shapeMaskCanvas.height,
-      )
-    : null;
-
-  if (selectedImageLayerId === layer.id) {
-    selectImageLayer(layer);
-  }
-
-  renderCanvas();
-}
-
-// ========================================
-// APPLY IMAGE CROP
-// ========================================
-
-function applyImageCrop() {
-  const layer = getSelectedImageLayer();
-  const bounds = getCropBounds();
-
-  if (!layer || !bounds || !cropSelectionComplete) {
-    alert("Please select an image and create a crop selection first.");
-    return;
-  }
-
-  const left = Math.max(bounds.x, layer.x);
-  const top = Math.max(bounds.y, layer.y);
-
-  const right = Math.min(bounds.x + bounds.width, layer.x + layer.width);
-
-  const bottom = Math.min(bounds.y + bounds.height, layer.y + layer.height);
-
-  const visibleWidth = right - left;
-  const visibleHeight = bottom - top;
-
-  if (visibleWidth < cropMinimumSize || visibleHeight < cropMinimumSize) {
-    alert("The crop selection does not overlap the selected image.");
-    return;
-  }
-
-  const sourceWidth = layer.image.naturalWidth || layer.image.width;
-  const sourceHeight = layer.image.naturalHeight || layer.image.height;
-
-  const scaleX = sourceWidth / layer.width;
-  const scaleY = sourceHeight / layer.height;
-
-  const sourceX = (left - layer.x) * scaleX;
-  const sourceY = (top - layer.y) * scaleY;
-
-  const sourceCropWidth = visibleWidth * scaleX;
-  const sourceCropHeight = visibleHeight * scaleY;
-
-  const croppedImage = createCroppedCanvas(
-    layer.image,
-    sourceX,
-    sourceY,
-    sourceCropWidth,
-    sourceCropHeight,
-  );
-
-  if (!croppedImage) {
-    alert("Unable to crop this image.");
-    return;
-  }
-
-  const cropX = croppedImage.x;
-  const cropY = croppedImage.y;
-  const cropWidth = croppedImage.width;
-  const cropHeight = croppedImage.height;
-
-  const before = captureImageCropState(layer);
-
-  const croppedOriginal = layer.originalImage
-    ? createCroppedCanvas(
-        layer.originalImage,
-        cropX,
-        cropY,
-        cropWidth,
-        cropHeight,
-      )
-    : null;
-
-  const croppedMask = layer.restoreMaskCanvas
-    ? createCroppedCanvas(
-        layer.restoreMaskCanvas,
-        cropX,
-        cropY,
-        cropWidth,
-        cropHeight,
-      )
-    : null;
-
-  // ========================================
-  // PRESERVE EXISTING IMAGE SHAPE MASK
-  // ========================================
-
-  const croppedShapeMask = layer.shapeMaskCanvas
-    ? createCroppedCanvas(
-        layer.shapeMaskCanvas,
-        cropX,
-        cropY,
-        cropWidth,
-        cropHeight,
-      )
-    : null;
-
-  if (layer.shapeMaskCanvas && !croppedShapeMask) {
-    alert("Unable to preserve the existing image shape mask.");
-    return;
-  }
-
-  // Replace the processed image with its cropped version.
-  layer.image = croppedImage.canvas;
-
-  // Preserve the cropped image shape mask.
-  layer.shapeMaskCanvas = croppedShapeMask ? croppedShapeMask.canvas : null;
-
-  // Keep the original image available for Restore Brush.
-  layer.originalImage = croppedOriginal ? croppedOriginal.canvas : null;
-
-  // Crop the Restore Brush mask using identical coordinates.
-  if (croppedMask) {
-    layer.restoreMaskCanvas = croppedMask.canvas;
-    layer.restoreMaskCtx = croppedMask.canvas.getContext("2d");
-  }
-
-  // Recreate the restoration output layer.
-  layer.restoreLayerCanvas = document.createElement("canvas");
-  layer.restoreLayerCanvas.width = cropWidth;
-  layer.restoreLayerCanvas.height = cropHeight;
-
-  layer.restoreLayerCtx = layer.restoreLayerCanvas.getContext("2d");
-
-  // Update image position and dimensions.
-  layer.x = left;
-  layer.y = top;
-  layer.width = visibleWidth;
-  layer.height = visibleHeight;
-
-  // Update Restore Brush history points to the cropped coordinates.
-  const restoreHistory = drawingActions
-    .filter(
-      (action) =>
-        action.type === "restoreStroke" && action.layerId === layer.id,
-    )
-    .map((action) => ({
-      action,
-      points: action.points.map((point) => ({ ...point })),
-    }));
-
-  restoreHistory.forEach(({ action }) => {
-    action.points = action.points.map((point) => ({
-      x: point.x - cropX,
-      y: point.y - cropY,
-    }));
-  });
-
-  const after = captureImageCropState(layer);
-
-  drawingActions.push({
-    type: "imageCrop",
-    layerId: layer.id,
-    before,
-    after,
-    restoreHistory,
-    restoreHistoryAfter: restoreHistory.map(({ action }) => ({
-      action,
-      points: action.points.map((point) => ({ ...point })),
-    })),
-  });
-
-  redoStack = [];
-
-  selectImageLayer(layer);
-
-  cancelCropSelection();
-}
-
-// ========================================
-// APPLY IMAGE SHAPE CROP
-// ========================================
-
-function applyImageShapeCrop() {
-  const layer = getSelectedImageLayer();
-  const bounds = shapeCropSelection;
-  const shapeType = cropShapeTypeInput?.value || "circle";
-
-  if (!layer || !layer.image || !bounds || !shapeCropSelectionComplete) {
-    alert("Please select an image and create a shape crop selection first.");
-    return;
-  }
-
-  if (shapeType === "custom" && shapeCropCustomPoints.length < 3) {
-    alert("Please draw a valid custom shape.");
-    return;
-  }
-
-  // Find the overlap between the shape bounds and image.
-  const left = Math.max(bounds.x, layer.x);
-  const top = Math.max(bounds.y, layer.y);
-
-  const right = Math.min(bounds.x + bounds.width, layer.x + layer.width);
-
-  const bottom = Math.min(bounds.y + bounds.height, layer.y + layer.height);
-
-  const visibleWidth = right - left;
-  const visibleHeight = bottom - top;
-
-  if (visibleWidth < cropMinimumSize || visibleHeight < cropMinimumSize) {
-    alert("The shape selection does not overlap the selected image.");
-    return;
-  }
-
-  // Convert canvas coordinates into image pixel coordinates.
-  const sourceWidth = layer.image.naturalWidth || layer.image.width;
-
-  const sourceHeight = layer.image.naturalHeight || layer.image.height;
-
-  const scaleX = sourceWidth / layer.width;
-  const scaleY = sourceHeight / layer.height;
-
-  const sourceX = (left - layer.x) * scaleX;
-  const sourceY = (top - layer.y) * scaleY;
-
-  const sourceCropWidth = visibleWidth * scaleX;
-  const sourceCropHeight = visibleHeight * scaleY;
-
-  // Crop the processed image.
-  const croppedImage = createCroppedCanvas(
-    layer.image,
-    sourceX,
-    sourceY,
-    sourceCropWidth,
-    sourceCropHeight,
-  );
-
-  if (!croppedImage) {
-    alert("Unable to crop this image.");
-    return;
-  }
-
-  const cropX = croppedImage.x;
-  const cropY = croppedImage.y;
-  const cropWidth = croppedImage.width;
-  const cropHeight = croppedImage.height;
-
-  // Convert custom polygon points into image pixel coordinates.
-  const sourceCustomPoints = shapeCropCustomPoints.map((point) => ({
-    x: (point.x - layer.x) * scaleX,
-    y: (point.y - layer.y) * scaleY,
-  }));
-
-  // Create the new shape mask in image pixel coordinates.
-  const newShapeMask = createCanvasShapeCropMask(
-    {
-      x: cropX,
-      y: cropY,
-      width: cropWidth,
-      height: cropHeight,
-    },
-    shapeType,
-    sourceCustomPoints,
-  );
-
-  if (!newShapeMask) {
-    alert("Unable to create the image shape mask.");
-    return;
-  }
-
-  // Save the previous image state.
-  const before = captureImageCropState(layer);
-
-  // Preserve an existing shape mask.
-  if (layer.shapeMaskCanvas) {
-    const previousMask = createCanvasCropCopy(
-      layer.shapeMaskCanvas,
-      cropX,
-      cropY,
-      cropWidth,
-      cropHeight,
-    );
-
-    if (!previousMask) {
-      alert("Unable to preserve the previous image shape mask.");
-      return;
-    }
-
-    const maskCtx = newShapeMask.getContext("2d");
-
-    maskCtx.globalCompositeOperation = "destination-in";
-    maskCtx.drawImage(previousMask, 0, 0);
-    maskCtx.globalCompositeOperation = "source-over";
-  }
-
-  // Crop the original image.
-  const croppedOriginal = layer.originalImage
-    ? createCroppedCanvas(
-        layer.originalImage,
-        cropX,
-        cropY,
-        cropWidth,
-        cropHeight,
-      )
-    : null;
-
-  // Crop the Restore Brush mask.
-  const croppedRestoreMask = layer.restoreMaskCanvas
-    ? createCroppedCanvas(
-        layer.restoreMaskCanvas,
-        cropX,
-        cropY,
-        cropWidth,
-        cropHeight,
-      )
-    : null;
-
-  // Crop the processed image and original image.
-  layer.image = croppedImage.canvas;
-
-  layer.originalImage = croppedOriginal ? croppedOriginal.canvas : null;
-
-  // Preserve Restore Brush data.
-  if (croppedRestoreMask) {
-    layer.restoreMaskCanvas = croppedRestoreMask.canvas;
-    layer.restoreMaskCtx = croppedRestoreMask.canvas.getContext("2d");
-  }
-
-  // Store the new image shape mask.
-  layer.shapeMaskCanvas = newShapeMask;
-
-  // Recreate the Restore Brush output canvas.
-  layer.restoreLayerCanvas = document.createElement("canvas");
-
-  layer.restoreLayerCanvas.width = cropWidth;
-  layer.restoreLayerCanvas.height = cropHeight;
-
-  layer.restoreLayerCtx = layer.restoreLayerCanvas.getContext("2d");
-
-  // Update image position and dimensions.
-  layer.x = left;
-  layer.y = top;
-  layer.width = visibleWidth;
-  layer.height = visibleHeight;
-
-  // Shift Restore Brush history points.
-  const restoreHistory = drawingActions
-    .filter(
-      (action) =>
-        action.type === "restoreStroke" && action.layerId === layer.id,
-    )
-    .map((action) => ({
-      action,
-      points: action.points.map((point) => ({ ...point })),
-    }));
-
-  restoreHistory.forEach(({ action }) => {
-    action.points = action.points.map((point) => ({
-      x: point.x - cropX,
-      y: point.y - cropY,
-    }));
-  });
-
-  // Save the new image state.
-  const after = captureImageCropState(layer);
-
-  // Add the operation to Undo/Redo history.
-  drawingActions.push({
-    type: "imageCrop",
-    layerId: layer.id,
-    before,
-    after,
-
-    restoreHistory,
-
-    restoreHistoryAfter: restoreHistory.map(({ action }) => ({
-      action,
-      points: action.points.map((point) => ({ ...point })),
-    })),
-  });
-
-  redoStack = [];
-
-  // Synchronize the selected image.
-  selectImageLayer(layer);
-
-  // Clear crop selection states.
-  shapeCropSelection = null;
-  shapeCropStartPoint = null;
-  shapeCropCustomPoints = [];
-  shapeCropSelecting = false;
-  shapeCropSelectionComplete = false;
-
-  cropSelection = null;
-  cropSelecting = false;
-  cropSelectionComplete = false;
-  cropStartPoint = null;
-  cropResizeHandle = null;
-  cropResizeStart = null;
-
-  renderCanvas();
-}
-
-// ========================================
 // CANVAS CROP HELPERS
 // ========================================
 
@@ -3468,17 +2635,6 @@ function captureCanvasCropState() {
       drawingCanvas.height,
     ),
 
-    // Save the current shape crop mask.
-    canvasShapeCropMaskCanvas: canvasShapeCropMaskCanvas
-      ? createCanvasCropCopy(
-          canvasShapeCropMaskCanvas,
-          0,
-          0,
-          canvasShapeCropMaskCanvas.width,
-          canvasShapeCropMaskCanvas.height,
-        )
-      : null,
-
     layers: imageLayers.map((layer) => ({
       layer,
       x: layer.x,
@@ -3526,17 +2682,6 @@ function restoreCanvasCropState(state) {
   if (state.drawingSnapshot) {
     drawingCtx.drawImage(state.drawingSnapshot, 0, 0);
   }
-
-  // Restore the shape crop mask.
-  canvasShapeCropMaskCanvas = state.canvasShapeCropMaskCanvas
-    ? createCanvasCropCopy(
-        state.canvasShapeCropMaskCanvas,
-        0,
-        0,
-        state.canvasShapeCropMaskCanvas.width,
-        state.canvasShapeCropMaskCanvas.height,
-      )
-    : null;
 
   state.layers.forEach(({ layer, x, y }) => {
     layer.x = x;
@@ -3627,16 +2772,6 @@ function shiftCanvasCropActions(offsetX, offsetY) {
       action.target.x -= offsetX;
       action.target.y -= offsetY;
     }
-
-    // Image Crop history stores image positions too.
-    if (action.type === "imageCrop") {
-      [action.before, action.after].forEach((state) => {
-        if (!state) return;
-
-        state.x -= offsetX;
-        state.y -= offsetY;
-      });
-    }
   });
 }
 
@@ -3685,27 +2820,6 @@ function applyCanvasCrop() {
     return;
   }
 
-  // ========================================
-  // PRESERVE EXISTING SHAPE CROP MASK
-  // ========================================
-
-  let croppedShapeMask = null;
-
-  if (canvasShapeCropMaskCanvas) {
-    croppedShapeMask = createCanvasCropCopy(
-      canvasShapeCropMaskCanvas,
-      left,
-      top,
-      newWidth,
-      newHeight,
-    );
-
-    if (!croppedShapeMask) {
-      alert("Unable to preserve the existing shape crop mask.");
-      return;
-    }
-  }
-
   // Resize the actual canvas.
   canvas.width = newWidth;
   canvas.height = newHeight;
@@ -3716,9 +2830,6 @@ function applyCanvasCrop() {
   // Restore the cropped drawing content.
   drawingCtx.clearRect(0, 0, newWidth, newHeight);
   drawingCtx.drawImage(croppedDrawing, 0, 0);
-
-  // Restore the cropped shape mask.
-  canvasShapeCropMaskCanvas = croppedShapeMask;
 
   // Move every image layer relative to the new canvas.
   imageLayers.forEach((layer) => {
@@ -3758,168 +2869,6 @@ function applyCanvasCrop() {
 
   // Clear the crop selection.
   cancelCropSelection();
-
-  fitCanvas();
-}
-
-// ========================================
-// APPLY CANVAS SHAPE CROP
-// ========================================
-
-function applyCanvasShapeCrop() {
-  const bounds = shapeCropSelection;
-  const shapeType = cropShapeTypeInput?.value || "circle";
-
-  if (!canvasCreated || !bounds || !shapeCropSelectionComplete) {
-    alert("Please create a shape crop selection first.");
-    return;
-  }
-
-  if (shapeType === "custom" && shapeCropCustomPoints.length < 3) {
-    alert("Please draw a valid custom shape.");
-    return;
-  }
-
-  // Convert selection boundaries to whole pixels.
-  const left = Math.max(0, Math.floor(bounds.x));
-  const top = Math.max(0, Math.floor(bounds.y));
-
-  const right = Math.min(canvas.width, Math.ceil(bounds.x + bounds.width));
-
-  const bottom = Math.min(canvas.height, Math.ceil(bounds.y + bounds.height));
-
-  const newWidth = right - left;
-  const newHeight = bottom - top;
-
-  if (newWidth < cropMinimumSize || newHeight < cropMinimumSize) {
-    alert("Shape crop selection is too small.");
-    return;
-  }
-
-  // Save the complete state before cropping.
-  const before = captureCanvasCropState();
-
-  // Create the new shape mask.
-  const newShapeMask = createCanvasShapeCropMask(
-    {
-      x: left,
-      y: top,
-      width: newWidth,
-      height: newHeight,
-    },
-    shapeType,
-    shapeCropCustomPoints,
-  );
-
-  if (!newShapeMask) {
-    alert("Unable to create the shape crop mask.");
-    return;
-  }
-
-  // Preserve any previously applied shape mask.
-  if (canvasShapeCropMaskCanvas) {
-    const previousMaskCrop = createCanvasCropCopy(
-      canvasShapeCropMaskCanvas,
-      left,
-      top,
-      newWidth,
-      newHeight,
-    );
-
-    if (!previousMaskCrop) {
-      alert("Unable to preserve the previous shape mask.");
-      return;
-    }
-
-    const maskCtx = newShapeMask.getContext("2d");
-
-    maskCtx.globalCompositeOperation = "destination-in";
-
-    maskCtx.drawImage(previousMaskCrop, 0, 0);
-
-    maskCtx.globalCompositeOperation = "source-over";
-  }
-
-  // Create a cropped copy of the drawing layer.
-  const croppedDrawing = createCanvasCropCopy(
-    drawingCanvas,
-    left,
-    top,
-    newWidth,
-    newHeight,
-  );
-
-  if (!croppedDrawing) {
-    alert("Unable to crop the canvas.");
-    return;
-  }
-
-  // Resize the actual canvas.
-  canvas.width = newWidth;
-  canvas.height = newHeight;
-
-  drawingCanvas.width = newWidth;
-  drawingCanvas.height = newHeight;
-
-  // Restore the cropped drawing content.
-  drawingCtx.clearRect(0, 0, newWidth, newHeight);
-
-  drawingCtx.drawImage(croppedDrawing, 0, 0);
-
-  // Move every image layer relative to the new canvas.
-  imageLayers.forEach((layer) => {
-    layer.x -= left;
-    layer.y -= top;
-  });
-
-  // Update selected image position.
-  if (selectedImageLayerId !== null) {
-    imageX -= left;
-    imageY -= top;
-  }
-
-  // Shift drawing, shape, text and related history coordinates.
-  shiftCanvasCropActions(left, top);
-
-  // Apply the new shape mask.
-  canvasShapeCropMaskCanvas = newShapeMask;
-
-  // Update canvas dimension inputs and information.
-  widthInput.value = newWidth;
-  heightInput.value = newHeight;
-
-  canvasInfo.textContent = `${newWidth} × ${newHeight} PX`;
-
-  // Save the cropped state for Redo.
-  const after = captureCanvasCropState();
-
-  // Add this operation to Undo/Redo history.
-  drawingActions.push({
-    type: "canvasCrop",
-    before,
-    after,
-  });
-
-  redoStack = [];
-
-  // Rebuild the drawing layer using shifted actions.
-  rebuildDrawingLayer();
-
-  // Clear both regular and shape crop selections.
-  shapeCropSelection = null;
-  shapeCropStartPoint = null;
-  shapeCropCustomPoints = [];
-  shapeCropSelecting = false;
-  shapeCropSelectionComplete = false;
-
-  cropSelection = null;
-  cropSelecting = false;
-  cropSelectionComplete = false;
-  cropStartPoint = null;
-  cropResizeHandle = null;
-  cropResizeStart = null;
-
-  renderCanvas();
 
   fitCanvas();
 }
@@ -4166,21 +3115,6 @@ function renderCanvas(includeSelection = true) {
   });
 
   // ========================================
-  // APPLY CANVAS SHAPE CROP MASK
-  // ========================================
-
-  if (canvasShapeCropMaskCanvas) {
-    ctx.save();
-
-    // Keep pixels only where the mask is opaque.
-    ctx.globalCompositeOperation = "destination-in";
-
-    ctx.drawImage(canvasShapeCropMaskCanvas, 0, 0);
-
-    ctx.restore();
-  }
-
-  // ========================================
   // DRAW SELECTION OVERLAYS
   // ========================================
 
@@ -4192,11 +3126,6 @@ function renderCanvas(includeSelection = true) {
 
     // CROP SELECTION OVERLAY
     drawCropSelection();
-
-    if (shapeCropSelectionComplete || shapeCropSelecting) {
-      drawShapeCropSelection();
-      drawMagneticCropSelection();
-    }
   }
 }
 
@@ -4754,6 +3683,11 @@ imageInput.addEventListener("change", (event) => {
       width: imageWidthValue,
       height: imageHeightValue,
 
+      // TRANSFORM SETTINGS
+      rotation: 0,
+      flipX: false,
+      flipY: false,
+
       ...createLayerDrawingData(image.naturalWidth, image.naturalHeight),
 
       visible: true,
@@ -5013,6 +3947,27 @@ function selectTool(toolName) {
 
   currentTool = toolName;
 
+  // ========================================
+  // INITIALIZE FULL CANVAS CROP SELECTION
+  // ========================================
+
+  if (toolName === "crop" && canvasCreated) {
+    cropSelecting = false;
+    cropStartPoint = null;
+
+    cropResizeHandle = null;
+    cropResizeStart = null;
+
+    cropSelection = {
+      x: 0,
+      y: 0,
+      width: canvas.width,
+      height: canvas.height,
+    };
+
+    cropSelectionComplete = true;
+  }
+
   // When switching to Text Tool, clear the previous text selection
   // and reset the settings for adding new text.
   if (toolName === "text") {
@@ -5080,69 +4035,6 @@ Object.entries(toolButtons).forEach(([toolName, button]) => {
 updateToolSettingsVisibility(currentTool);
 
 // ========================================
-// MARQUEE SELECTION TYPE
-// ========================================
-
-marqueeTypeInput?.addEventListener("change", () => {
-  marqueeType = marqueeTypeInput.value;
-
-  renderCanvas();
-});
-
-// ========================================
-// CROP MODE SETTINGS
-// ========================================
-
-function updateCropModeVisibility() {
-  const mode = cropModeInput?.value || "select";
-
-  if (selectCropOptions) {
-    selectCropOptions.style.display = mode === "select" ? "block" : "none";
-  }
-
-  if (shapeCropOptions) {
-    shapeCropOptions.style.display = mode === "shape" ? "block" : "none";
-  }
-
-  if (magneticCropOptions) {
-    magneticCropOptions.style.display = mode === "magnetic" ? "block" : "none";
-  }
-}
-
-// CROP MODE CHANGE
-cropModeInput?.addEventListener("change", () => {
-  const isMagnetic = cropModeInput.value === "magnetic";
-
-  if (isMagnetic && cropTargetInput) {
-    cropTargetInput.value = "image";
-  }
-
-  updateCropModeVisibility();
-});
-
-// CROP TARGET CHANGE
-cropTargetInput?.addEventListener("change", () => {
-  if (
-    cropModeInput?.value === "magnetic" &&
-    cropTargetInput.value === "canvas"
-  ) {
-    cropTargetInput.value = "image";
-
-    return;
-  }
-});
-
-// MAGNETIC SENSITIVITY
-magneticSensitivityInput?.addEventListener("input", () => {
-  if (magneticSensitivityValue) {
-    magneticSensitivityValue.textContent = magneticSensitivityInput.value;
-  }
-});
-
-// INITIALIZE CROP SETTINGS
-updateCropModeVisibility();
-
-// ========================================
 // CROP CANCEL BUTTON
 // ========================================
 
@@ -5151,49 +4043,43 @@ cancelCropBtn?.addEventListener("click", () => {
 });
 
 // ========================================
-// APPLY CROP BUTTON
+// APPLY CANVAS CROP BUTTON
 // ========================================
 
 applyCropBtn?.addEventListener("click", () => {
-  const mode = cropModeInput?.value || "select";
-  const target = cropTargetInput?.value || "canvas";
+  applyCanvasCrop();
+});
 
-  // SHAPE CROP
-  if (mode === "shape") {
-    if (target === "canvas") {
-      applyCanvasShapeCrop();
-      return;
-    }
+// ========================================
+// ENTER KEY - APPLY CANVAS CROP
+// ========================================
 
-    if (target === "image") {
-      applyImageShapeCrop();
-      return;
-    }
-  }
-
-  // SELECT CROP
-  if (mode === "select") {
-    if (target === "image") {
-      applyImageCrop();
-      return;
-    }
-
-    if (target === "canvas") {
-      applyCanvasCrop();
-      return;
-    }
-  }
-
-  // MAGNETIC CROP
-  if (mode === "magnetic") {
-    if (target !== "image") {
-      alert("Magnetic Crop is available for Image Target only.");
-      return;
-    }
-
-    applyImageMagneticCrop();
+document.addEventListener("keydown", (event) => {
+  if (
+    event.key !== "Enter" ||
+    event.repeat ||
+    currentTool !== "crop" ||
+    !canvasCreated
+  ) {
     return;
   }
+
+  const activeElement = document.activeElement;
+
+  const isTyping =
+    activeElement &&
+    (activeElement.tagName === "INPUT" ||
+      activeElement.tagName === "TEXTAREA" ||
+      activeElement.tagName === "SELECT" ||
+      activeElement.isContentEditable);
+
+  if (isTyping || textEditor) return;
+
+  if (!cropSelectionComplete) return;
+
+  event.preventDefault();
+
+  applyCanvasCrop();
 });
 
 // ========================================
@@ -6762,79 +5648,50 @@ canvas.addEventListener("pointerdown", (event) => {
   // CROP TOOL - START SELECTION
   // ========================================
 
+  // ========================================
+  // CROP TOOL - CANVAS SELECTION ONLY
+  // ========================================
+
   if (currentTool === "crop") {
-    // MAGNETIC CROP
-    if (cropModeInput?.value === "magnetic") {
-      if (!prepareMagneticAnalysis()) return;
-
-      const edgePoint = findMagneticEdge(position);
-
-      magneticCropSelecting = true;
-      magneticCropSelectionComplete = false;
-      magneticCropSelection = [edgePoint];
-      magneticCropLastPoint = edgePoint;
-
-      canvas.setPointerCapture(event.pointerId);
-
-      renderCanvas();
-
-      return;
-    }
-
-    // SHAPE CROP
-    if (cropModeInput?.value === "shape") {
-      const cropPoint = clampCropPoint(position);
-
-      shapeCropSelecting = true;
-      shapeCropSelectionComplete = false;
-
-      shapeCropStartPoint = cropPoint;
-
-      shapeCropSelection = {
-        x: cropPoint.x,
-        y: cropPoint.y,
-        width: 0,
-        height: 0,
-      };
-
-      shapeCropCustomPoints = [{ ...cropPoint }];
-
-      canvas.setPointerCapture(event.pointerId);
-
-      renderCanvas();
-
-      return;
-    }
-
-    // EXISTING SELECT CROP
     const cropPoint = clampCropPoint(position);
 
+    // 1. CHECK RESIZE HANDLES
     const handle = getCropResizeHandle(cropPoint);
 
     if (handle) {
       startCropResize(handle);
 
       canvas.setPointerCapture(event.pointerId);
-
       return;
     }
 
-    cropSelection = {
-      x: cropPoint.x,
-      y: cropPoint.y,
-      width: 0,
-      height: 0,
-    };
+    // 2. CHECK WHETHER CLICKED INSIDE EXISTING SELECTION
+    if (cropSelectionComplete && cropSelection) {
+      const bounds = getCropBounds();
 
-    cropSelecting = true;
-    cropSelectionComplete = false;
+      const insideSelection =
+        cropPoint.x >= bounds.x &&
+        cropPoint.x <= bounds.x + bounds.width &&
+        cropPoint.y >= bounds.y &&
+        cropPoint.y <= bounds.y + bounds.height;
 
-    cropStartPoint = cropPoint;
+      if (insideSelection) {
+        cropMoving = true;
 
-    canvas.setPointerCapture(event.pointerId);
+        cropMoveStart = {
+          startX: cropPoint.x,
+          startY: cropPoint.y,
+          bounds: { ...bounds },
+        };
 
-    renderCanvas();
+        canvas.setPointerCapture(event.pointerId);
+      }
 
+      // Never create a new selection.
+      return;
+    }
+
+    // 3. NO SELECTION EXISTS — DO NOTHING
     return;
   }
 
@@ -6885,35 +5742,20 @@ canvas.addEventListener("pointerdown", (event) => {
   // ========================================
 
   if (currentTool === "shapes") {
-    // Don't require an image layer anymore.
     selectedTextAction = null;
     selectedTextLayer = null;
     selectedTextLayerId = null;
 
-    const newShape = {
-      shape: shapeType,
-      color: shapeColor,
-      size: shapeSize,
-
-      startX: position.x,
-      startY: position.y,
-
-      endX: position.x,
-      endY: position.y,
-    };
-
-    const newLayer = createShapeLayer(newShape);
-
-    // Select the newly created shape layer.
     selectedImage = false;
     selectedImageLayerId = null;
 
-    selectedShapeLayer = newLayer;
-    selectedShapeLayerId = newLayer.id;
+    selectedShapeLayer = null;
+    selectedShapeLayerId = null;
 
     activeStroke = {
       type: "shape",
-      layerId: newLayer.id,
+      layerId: null,
+
       shape: shapeType,
       color: shapeColor,
       size: shapeSize,
@@ -7595,6 +6437,11 @@ function createEmptyImageLayer() {
     width: emptyCanvas.width,
     height: emptyCanvas.height,
 
+    // TRANSFORM SETTINGS
+    rotation: 0,
+    flipX: false,
+    flipY: false,
+
     ...createLayerDrawingData(emptyCanvas.width, emptyCanvas.height),
 
     visible: true,
@@ -7686,11 +6533,54 @@ document.addEventListener("keydown", (event) => {
     return;
   }
 
-  // Delete selected text
+  // ========================================
+  // DELETE SELECTED SHAPE
+  // ========================================
+
+  if (selectedShapeLayer) {
+    event.preventDefault();
+
+    const layer = selectedShapeLayer;
+    const layerIndex = shapeLayers.indexOf(layer);
+
+    const orderIndex = layerOrder.findIndex(
+      (item) => item.type === "shape" && item.id === layer.id,
+    );
+
+    drawingActions.push({
+      type: "shapeDelete",
+      target: layer,
+      layerIndex,
+      orderIndex,
+    });
+
+    redoStack = [];
+
+    shapeLayers.splice(layerIndex, 1);
+
+    layerOrder = layerOrder.filter(
+      (item) => !(item.type === "shape" && item.id === layer.id),
+    );
+
+    selectedShapeLayer = null;
+    selectedShapeLayerId = null;
+
+    renderCanvas();
+    updateLayersPanel();
+
+    return;
+  }
+
+  // ========================================
+  // DELETE SELECTED TEXT
+  // ========================================
+
   if (selectedTextAction) {
     event.preventDefault();
 
     deleteSelectedText();
+
+    document.getElementById("textContent").value = "";
   }
 });
 
@@ -7802,82 +6692,6 @@ canvas.addEventListener("pointermove", (event) => {
   }
 
   // ========================================
-  // MAGNETIC CROP - UPDATE SELECTION
-  // ========================================
-
-  if (magneticCropSelecting) {
-    const detectedPoint = findMagneticEdge(position);
-
-    const edgePoint = smoothMagneticCropPoint(
-      magneticCropLastPoint,
-      detectedPoint,
-    );
-
-    if (
-      !magneticCropLastPoint ||
-      Math.hypot(
-        edgePoint.x - magneticCropLastPoint.x,
-        edgePoint.y - magneticCropLastPoint.y,
-      ) >= 2
-    ) {
-      magneticCropSelection.push(edgePoint);
-      magneticCropLastPoint = edgePoint;
-    }
-
-    renderCanvas();
-    drawMagneticCropSelection();
-
-    return;
-  }
-
-  // ========================================
-  // SHAPE CROP - UPDATE DRAWING
-  // ========================================
-
-  if (shapeCropSelecting && shapeCropStartPoint) {
-    const point = clampCropPoint(position);
-
-    const start = shapeCropStartPoint;
-
-    if (cropShapeTypeInput?.value === "custom") {
-      const lastPoint = shapeCropCustomPoints[shapeCropCustomPoints.length - 1];
-
-      if (
-        !lastPoint ||
-        Math.hypot(point.x - lastPoint.x, point.y - lastPoint.y) >= 2
-      ) {
-        shapeCropCustomPoints.push({ ...point });
-      }
-
-      const xs = shapeCropCustomPoints.map((p) => p.x);
-      const ys = shapeCropCustomPoints.map((p) => p.y);
-
-      const minX = Math.min(...xs);
-      const maxX = Math.max(...xs);
-      const minY = Math.min(...ys);
-      const maxY = Math.max(...ys);
-
-      shapeCropSelection = {
-        x: minX,
-        y: minY,
-        width: maxX - minX,
-        height: maxY - minY,
-      };
-    } else {
-      shapeCropSelection = {
-        x: Math.min(start.x, point.x),
-        y: Math.min(start.y, point.y),
-        width: Math.abs(point.x - start.x),
-        height: Math.abs(point.y - start.y),
-      };
-    }
-
-    renderCanvas();
-
-    return;
-  }
-
-  // ========================================
   // CROP TOOL - UPDATE SELECTION
   // ========================================
 
@@ -7935,11 +6749,43 @@ canvas.addEventListener("pointermove", (event) => {
   // ========================================
 
   if (activeStroke && activeStroke.type === "shape") {
+    // Wait until the user actually drags.
+    const distance = Math.hypot(
+      position.x - activeStroke.startX,
+      position.y - activeStroke.startY,
+    );
+
+    if (distance < 2) return;
+
+    // Create the shape layer only once dragging begins.
+    if (!activeStroke.layerId) {
+      const newShape = {
+        shape: activeStroke.shape,
+        color: activeStroke.color,
+        size: activeStroke.size,
+
+        startX: activeStroke.startX,
+        startY: activeStroke.startY,
+
+        endX: position.x,
+        endY: position.y,
+      };
+
+      const newLayer = createShapeLayer(newShape);
+
+      selectedImage = false;
+      selectedImageLayerId = null;
+
+      selectedShapeLayer = newLayer;
+      selectedShapeLayerId = newLayer.id;
+
+      activeStroke.layerId = newLayer.id;
+    }
+
     const layer = shapeLayers.find((item) => item.id === activeStroke.layerId);
 
     if (!layer) return;
 
-    // Update the independent shape layer.
     layer.shape.endX = position.x;
     layer.shape.endY = position.y;
 
@@ -8099,108 +6945,6 @@ function stopCanvasInteraction(event) {
   }
 
   // ========================================
-  // MAGNETIC CROP - FINISH SELECTION
-  // ========================================
-
-  if (magneticCropSelecting) {
-    magneticCropSelecting = false;
-
-    if (event?.type === "pointerup" && magneticCropSelection.length >= 3) {
-      // Snap the final point to the starting point
-      // when the user finishes close to the beginning.
-      if (isMagneticSelectionClosed()) {
-        magneticCropSelection[magneticCropSelection.length - 1] = {
-          ...magneticCropSelection[0],
-        };
-      }
-
-      magneticCropSelectionComplete = true;
-    } else {
-      magneticCropSelection = [];
-      magneticCropSelectionComplete = false;
-    }
-
-    magneticCropLastPoint = null;
-
-    renderCanvas();
-
-    // Redraw the completed selection outline.
-    if (magneticCropSelectionComplete) {
-      drawMagneticCropSelection();
-    }
-
-    return;
-  }
-
-  // ========================================
-  // FINISH SHAPE CROP SELECTION
-  // ========================================
-
-  if (shapeCropSelecting) {
-    // Include the final pointer position.
-    if (
-      event &&
-      event.type === "pointerup" &&
-      cropShapeTypeInput?.value === "custom"
-    ) {
-      const finalPosition = clampCropPoint(getCanvasCoordinates(event));
-
-      const lastPoint = shapeCropCustomPoints[shapeCropCustomPoints.length - 1];
-
-      if (
-        !lastPoint ||
-        Math.hypot(
-          finalPosition.x - lastPoint.x,
-          finalPosition.y - lastPoint.y,
-        ) >= 0.5
-      ) {
-        shapeCropCustomPoints.push({ ...finalPosition });
-      }
-    }
-
-    shapeCropSelecting = false;
-
-    // Recalculate custom shape bounds.
-    if (cropShapeTypeInput?.value === "custom") {
-      const xs = shapeCropCustomPoints.map((p) => p.x);
-      const ys = shapeCropCustomPoints.map((p) => p.y);
-
-      if (xs.length >= 3) {
-        const minX = Math.min(...xs);
-        const maxX = Math.max(...xs);
-        const minY = Math.min(...ys);
-        const maxY = Math.max(...ys);
-
-        shapeCropSelection = {
-          x: minX,
-          y: minY,
-          width: maxX - minX,
-          height: maxY - minY,
-        };
-      }
-    }
-
-    const validSelection =
-      shapeCropSelection &&
-      shapeCropSelection.width >= cropMinimumSize &&
-      shapeCropSelection.height >= cropMinimumSize &&
-      (cropShapeTypeInput?.value !== "custom" ||
-        shapeCropCustomPoints.length >= 3);
-
-    if (validSelection) {
-      shapeCropSelectionComplete = true;
-    } else {
-      shapeCropSelection = null;
-      shapeCropCustomPoints = [];
-      shapeCropSelectionComplete = false;
-    }
-
-    shapeCropStartPoint = null;
-
-    renderCanvas();
-  }
-
-  // ========================================
   // FINISH RECTANGULAR CROP SELECTION
   // ========================================
 
@@ -8234,6 +6978,17 @@ function stopCanvasInteraction(event) {
     renderCanvas();
   }
 
+  // ========================================
+  // FINISH CROP MOVING
+  // ========================================
+
+  if (cropMoving) {
+    cropMoving = false;
+    cropMoveStart = null;
+
+    renderCanvas();
+  }
+
   // FINISH RESTORE BRUSH
 
   if (restoring) {
@@ -8252,13 +7007,36 @@ function stopCanvasInteraction(event) {
   }
 
   // ========================================
-  // FINISH BRUSH / ERASER
+  // FINISH BRUSH / ERASER / SHAPE
   // ========================================
 
   if (activeStroke) {
-    const finishedAction = activeStroke;
+    // Save newly created shape in Undo history.
+    if (activeStroke.type === "shape" && activeStroke.layerId) {
+      const layer = shapeLayers.find(
+        (item) => item.id === activeStroke.layerId,
+      );
+
+      if (layer) {
+        drawingActions.push({
+          type: "shapeCreate",
+          target: layer,
+
+          layerIndex: shapeLayers.indexOf(layer),
+
+          orderIndex: layerOrder.findIndex(
+            (item) => item.type === "shape" && item.id === layer.id,
+          ),
+        });
+
+        redoStack = [];
+      }
+    }
 
     activeStroke = null;
+
+    updateLayersPanel();
+    renderCanvas();
   }
 
   // FINISH TEXT RESIZING
@@ -8535,6 +7313,61 @@ function undoAction() {
 
   const lastAction = drawingActions.pop();
 
+  // SHAPE DELETE UNDO
+
+  if (lastAction.type === "shapeDelete") {
+    shapeLayers.splice(lastAction.layerIndex, 0, lastAction.target);
+
+    layerOrder.splice(lastAction.orderIndex, 0, {
+      type: "shape",
+      id: lastAction.target.id,
+    });
+
+    selectedShapeLayer = lastAction.target;
+    selectedShapeLayerId = lastAction.target.id;
+
+    selectedImage = false;
+    selectedImageLayerId = null;
+
+    redoStack.push(lastAction);
+
+    renderCanvas();
+    updateLayersPanel();
+
+    return;
+  }
+
+  // SHAPE CREATION UNDO
+
+  if (lastAction.type === "shapeCreate") {
+    const index = shapeLayers.findIndex(
+      (item) => item.id === lastAction.target.id,
+    );
+
+    if (index !== -1) {
+      shapeLayers.splice(index, 1);
+    }
+
+    layerOrder = layerOrder.filter(
+      (item) => !(item.type === "shape" && item.id === lastAction.target.id),
+    );
+
+    if (selectedShapeLayerId === lastAction.target.id) {
+      selectedShapeLayer = null;
+      selectedShapeLayerId = null;
+    }
+
+    selectedImage = false;
+    selectedImageLayerId = null;
+
+    redoStack.push(lastAction);
+
+    renderCanvas();
+    updateLayersPanel();
+
+    return;
+  }
+
   // IMAGE MOVE UNDO
 
   if (lastAction.type === "imageMove") {
@@ -8566,23 +7399,6 @@ function undoAction() {
 
     rebuildDrawingLayer();
 
-    return;
-  }
-
-  if (lastAction.type === "imageCrop") {
-    const layer = imageLayers.find((item) => item.id === lastAction.layerId);
-
-    if (layer) {
-      lastAction.restoreHistory.forEach(({ action, points }) => {
-        action.points = points.map((point) => ({ ...point }));
-      });
-
-      restoreImageCropState(layer, lastAction.before);
-    }
-
-    redoStack.push(lastAction);
-
-    rebuildDrawingLayer();
     return;
   }
 
@@ -8715,6 +7531,54 @@ function redoAction() {
   }
 
   const restoredAction = redoStack.pop();
+
+  // SHAPE DELETE REDO
+
+  if (restoredAction.type === "shapeDelete") {
+    shapeLayers = shapeLayers.filter(
+      (item) => item.id !== restoredAction.target.id,
+    );
+
+    layerOrder = layerOrder.filter(
+      (item) =>
+        !(item.type === "shape" && item.id === restoredAction.target.id),
+    );
+
+    selectedShapeLayer = null;
+    selectedShapeLayerId = null;
+
+    drawingActions.push(restoredAction);
+
+    renderCanvas();
+    updateLayersPanel();
+
+    return;
+  }
+
+  // SHAPE CREATION REDO
+
+  if (restoredAction.type === "shapeCreate") {
+    shapeLayers.splice(restoredAction.layerIndex, 0, restoredAction.target);
+
+    layerOrder.splice(restoredAction.orderIndex, 0, {
+      type: "shape",
+      id: restoredAction.target.id,
+    });
+
+    selectedShapeLayer = restoredAction.target;
+    selectedShapeLayerId = restoredAction.target.id;
+
+    selectedImage = false;
+    selectedImageLayerId = null;
+
+    drawingActions.push(restoredAction);
+
+    renderCanvas();
+    updateLayersPanel();
+
+    return;
+  }
+
   // IMAGE MOVE REDO
 
   if (restoredAction.type === "imageMove") {
@@ -8748,25 +7612,6 @@ function redoAction() {
 
     rebuildDrawingLayer();
 
-    return;
-  }
-
-  if (restoredAction.type === "imageCrop") {
-    const layer = imageLayers.find(
-      (item) => item.id === restoredAction.layerId,
-    );
-
-    if (layer) {
-      restoredAction.restoreHistoryAfter.forEach(({ action, points }) => {
-        action.points = points.map((point) => ({ ...point }));
-      });
-
-      restoreImageCropState(layer, restoredAction.after);
-    }
-
-    drawingActions.push(restoredAction);
-
-    rebuildDrawingLayer();
     return;
   }
 
@@ -8988,9 +7833,75 @@ canvasArea.addEventListener(
 );
 
 document.addEventListener("keydown", (event) => {
-  if (textEditor) return;
+  const activeElement = document.activeElement;
 
-  if (event.ctrlKey && event.key === "0") {
+  const isTyping =
+    activeElement &&
+    (activeElement.tagName === "INPUT" ||
+      activeElement.tagName === "TEXTAREA" ||
+      activeElement.isContentEditable);
+
+  if (isTyping || textEditor) return;
+
+  const key = event.key.toLowerCase();
+
+  // ========================================
+  // MARQUEE TYPE SWITCH - SHIFT + M
+  // ========================================
+
+  if (
+    key === "m" &&
+    event.shiftKey &&
+    !event.ctrlKey &&
+    !event.altKey &&
+    !event.metaKey
+  ) {
+    event.preventDefault();
+
+    marqueeType = marqueeType === "rectangle" ? "ellipse" : "rectangle";
+
+    marqueeTypeTabs.forEach((tab) => {
+      tab.classList.toggle("active", tab.dataset.type === marqueeType);
+    });
+
+    selectTool("marquee");
+    return;
+  }
+
+  // ========================================
+  // TOOL KEYBOARD SHORTCUTS
+  // ========================================
+
+  const toolShortcuts = {
+    v: "move",
+    c: "crop",
+    b: "brush",
+    e: "eraser",
+    r: "restore",
+    u: "shapes",
+    t: "text",
+    i: "picker",
+    h: "hand",
+    m: "marquee",
+  };
+
+  if (
+    !event.ctrlKey &&
+    !event.altKey &&
+    !event.metaKey &&
+    !event.shiftKey &&
+    toolShortcuts[key]
+  ) {
+    event.preventDefault();
+    selectTool(toolShortcuts[key]);
+    return;
+  }
+
+  // ========================================
+  // FIT CANVAS - CTRL + 0
+  // ========================================
+
+  if (event.ctrlKey && key === "0") {
     event.preventDefault();
 
     if (canvasCreated) {
